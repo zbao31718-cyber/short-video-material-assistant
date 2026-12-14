@@ -1,0 +1,164 @@
+export type Platform = "douyin" | "tiktok" | "xiaohongshu" | "weixin" | "unknown";
+
+export type AssetType = "video" | "cover" | "music";
+export type TranscriptionMode = "local" | "cloud";
+
+export interface CloudAsrOptions {
+  apiKey?: string;
+  exportTimeline?: boolean;
+}
+
+export interface CopywritingOptions extends CloudAsrOptions {
+  keepSourceVideo?: boolean;
+}
+
+export interface CloudAsrValidationResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface CloudAsrKeyStatus {
+  saved: boolean;
+}
+
+export interface WeixinAuthStatus {
+  loggedIn: boolean;
+}
+
+export interface ParsedShare {
+  id: string;
+  platform: Platform;
+  sourceUrl: string;
+  resolvedUrl: string;
+  awemeId?: string;
+  title: string;
+  description: string;
+  author?: string;
+  coverUrl?: string;
+  musicUrl?: string;
+  videoUrl?: string;
+  downloadHeaders?: Record<string, string>;
+  rawText?: string;
+  warnings: string[];
+}
+
+export interface DownloadOptions {
+  video: boolean;
+  cover: boolean;
+  music: boolean;
+}
+
+export interface DownloadTask {
+  id: string;
+  sourceUrl: string;
+  platform: Platform;
+  title: string;
+  status: "queued" | "parsing" | "downloading" | "done" | "failed";
+  progress: number;
+  message?: string;
+  files: Partial<Record<AssetType, string>>;
+  createdAt: string;
+}
+
+export interface DownloadEvent {
+  task: DownloadTask;
+}
+
+export interface ProfileVideoItem {
+  id: string;
+  sourceUrl: string;
+  title: string;
+  description?: string;
+  platform: Platform;
+}
+
+export interface ProfileCollectEvent {
+  phase: "opening" | "collecting" | "parsing" | "done" | "failed";
+  progress: number;
+  message: string;
+  collectedCount: number;
+}
+
+export interface ProfileBatchResult {
+  profileUrl: string;
+  profileName?: string;
+  items: ProfileVideoItem[];
+  collectedCount: number;
+  totalCount?: number;
+  filteredCount?: number;
+  tasks: DownloadTask[];
+  warnings: string[];
+}
+
+export interface TranscriptionEvent {
+  phase: "idle" | "scanning" | "transcribing" | "done" | "failed";
+  progress: number;
+  message: string;
+  currentIndex: number;
+  total: number;
+  outputPath?: string;
+}
+
+export interface TranscriptionResult {
+  outputPath: string;
+  timelineOutputPath?: string;
+  total: number;
+  completed: number;
+  failed: number;
+}
+
+export interface CopywritingEvent {
+  phase: "idle" | "downloading" | "transcribing" | "done" | "failed";
+  progress: number;
+  message: string;
+  currentIndex: number;
+  total: number;
+  outputPath?: string;
+  folderPath?: string;
+}
+
+export interface CopywritingResult {
+  outputPath: string;
+  timelineOutputPath?: string;
+  folderPath: string;
+  total: number;
+  completed: number;
+  failed: number;
+}
+
+export interface LibraryInfo {
+  root: string;
+  videos: string;
+  covers: string;
+  music: string;
+}
+
+export interface AppApi {
+  startBatch: (
+    text: string,
+    options: DownloadOptions,
+    outputSubfolder?: string,
+    fileNamePrefixes?: Record<string, string>
+  ) => Promise<DownloadTask[]>;
+  collectProfile: (profileText: string) => Promise<ProfileBatchResult>;
+  pauseDownloads: () => Promise<void>;
+  resumeDownloads: () => Promise<void>;
+  openLibrary: () => Promise<void>;
+  openDouyinAuth: () => Promise<void>;
+  openWeixinAuth: () => Promise<void>;
+  getWeixinAuthStatus: () => Promise<WeixinAuthStatus>;
+  openProfilePage: (profileText: string) => Promise<void>;
+  openTextFile: (filePath: string) => Promise<void>;
+  transcribeVideoFolder: (mode?: TranscriptionMode, options?: CloudAsrOptions) => Promise<TranscriptionResult | undefined>;
+  transcribeVideoFiles: (mode?: TranscriptionMode, options?: CloudAsrOptions) => Promise<TranscriptionResult | undefined>;
+  transcribeLibraryVideoFolder: (subfolderName: string, mode?: TranscriptionMode, options?: CloudAsrOptions) => Promise<TranscriptionResult>;
+  retryFailedTranscriptions: (outputPath: string, options?: CloudAsrOptions) => Promise<TranscriptionResult>;
+  getCloudAsrKeyStatus: () => Promise<CloudAsrKeyStatus>;
+  validateCloudAsr: (apiKey?: string) => Promise<CloudAsrValidationResult>;
+  clearCloudAsrKey: () => Promise<void>;
+  extractCopywriting: (text: string, mode?: TranscriptionMode, options?: CopywritingOptions) => Promise<CopywritingResult>;
+  onDownloadEvent: (callback: (event: DownloadEvent) => void) => () => void;
+  onProfileCollectEvent: (callback: (event: ProfileCollectEvent) => void) => () => void;
+  onTranscriptionEvent: (callback: (event: TranscriptionEvent) => void) => () => void;
+  onCopywritingEvent: (callback: (event: CopywritingEvent) => void) => () => void;
+}

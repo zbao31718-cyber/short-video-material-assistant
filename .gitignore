@@ -1,0 +1,26 @@
+node_modules/
+dist/
+release/
+.agents/
+
+# Logs & local databases
+*.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Local secrets, cookies, and env files (safety net)
+.env
+.env.*
+*.enc
+*cookies*.txt
+
+# Large third-party binaries & local ASR models (exceeds GitHub 100MB limit; see vendor/README.md)
+vendor/*.exe
+vendor/bin/
+vendor/tools/
+vendor/sherpa-onnx/
+
+# OS junk
+.DS_Store
+Thumbs.db

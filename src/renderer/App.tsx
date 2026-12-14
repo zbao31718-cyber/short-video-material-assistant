@@ -1,0 +1,1430 @@
+﻿import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Cloud,
+  Download,
+  FileText,
+  FileVideo2,
+  FolderOpen,
+  KeyRound,
+  PauseCircle,
+  PlayCircle,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Trash2,
+  UserRound,
+  X,
+  XCircle
+} from "lucide-react";
+import type {
+  CopywritingEvent,
+  DownloadOptions,
+  DownloadTask,
+  ProfileCollectEvent,
+  ProfileVideoItem,
+  TranscriptionEvent,
+  TranscriptionMode,
+  TranscriptionResult
+} from "../shared/types";
+
+const sampleText = "粘贴短视频平台分享文案或链接，例如：https://v.douyin.com/xxxx/";
+const profileSample = "粘贴抖音或小红书复制的整段博主主页分享文案，例如：https://v.douyin.com/xxxx/";
+const copywritingSample = "粘贴短视频平台分享文案或链接，例如：https://v.douyin.com/xxxx/";
+const videoOnlyOptions: DownloadOptions = { video: true, cover: false, music: false };
+type CloudConnectionState = "idle" | "checking" | "connected" | "failed";
+
+export default function App() {
+  const [input, setInput] = useState("");
+  const [batchTaskIds, setBatchTaskIds] = useState<string[]>([]);
+  const [copywritingInput, setCopywritingInput] = useState("");
+  const [copywritingBusy, setCopywritingBusy] = useState(false);
+  const [copywritingKeepSourceVideo, setCopywritingKeepSourceVideo] = useState(false);
+  const [copywritingDone, setCopywritingDone] = useState<{ outputPath: string; message: string } | undefined>();
+  const [copywritingProgress, setCopywritingProgress] = useState<CopywritingEvent>({
+    phase: "idle",
+    progress: 0,
+    message: "粘贴分享文案后可自动下载并提取文字",
+    currentIndex: 0,
+    total: 0
+  });
+  const [profileText, setProfileText] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileItems, setProfileItems] = useState<ProfileVideoItem[]>([]);
+  const [selectedProfileItemIds, setSelectedProfileItemIds] = useState<Set<string>>(new Set());
+  const [profileWorkTotal, setProfileWorkTotal] = useState(0);
+  const [profileFilteredCount, setProfileFilteredCount] = useState(0);
+  const [profileTaskIds, setProfileTaskIds] = useState<string[]>([]);
+  const [profileAutoDownload, setProfileAutoDownload] = useState(false);
+  const [profileAutoTranscribe, setProfileAutoTranscribe] = useState(false);
+  const [profileAutoTranscribeBatchKey, setProfileAutoTranscribeBatchKey] = useState("");
+  const [profileListOpen, setProfileListOpen] = useState(false);
+  const [profileProgress, setProfileProgress] = useState<ProfileCollectEvent>({
+    phase: "done",
+    progress: 0,
+    message: "等待读取主页作品",
+    collectedCount: 0
+  });
+  const [tasks, setTasks] = useState<Record<string, DownloadTask>>({});
+  const [busy, setBusy] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [downloadsPaused, setDownloadsPaused] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcriptionMode, setTranscriptionMode] = useState<TranscriptionMode>("local");
+  const [cloudExportTimeline, setCloudExportTimeline] = useState(false);
+  const [cloudSettingsOpen, setCloudSettingsOpen] = useState(false);
+  const [cloudApiKey, setCloudApiKey] = useState("");
+  const [cloudKeySaved, setCloudKeySaved] = useState(false);
+  const [cloudConnection, setCloudConnection] = useState<{ state: CloudConnectionState; message: string }>({
+    state: "idle",
+    message: "请输入 API Key 后验证连接"
+  });
+  const [transcriptionProgress, setTranscriptionProgress] = useState<TranscriptionEvent>({
+    phase: "idle",
+    progress: 0,
+    message: "选择视频或文件夹后会生成一个 txt 文本",
+    currentIndex: 0,
+    total: 0
+  });
+  const [lastTranscriptionRun, setLastTranscriptionRun] = useState<
+    (TranscriptionResult & { mode: TranscriptionMode }) | undefined
+  >();
+  const [notice, setNotice] = useState("");
+  const [weixinAuthLoggedIn, setWeixinAuthLoggedIn] = useState(false);
+  const [weixinAuthOpening, setWeixinAuthOpening] = useState(false);
+  const weixinAuthLoggedInRef = useRef(false);
+
+  const allTasks = Object.values(tasks);
+  const batchTasks = batchTaskIds.map((id) => tasks[id]).filter(Boolean);
+  const batchDoneCount = batchTasks.filter((task) => task.status === "done").length;
+  const batchFailedCount = batchTasks.filter((task) => task.status === "failed").length;
+  const firstBatchFailure = batchTasks.find((task) => task.status === "failed");
+  const batchFinishedCount = batchDoneCount + batchFailedCount;
+  const batchTotalCount = batchTaskIds.length;
+  const isBatchComplete = batchTotalCount > 0 && batchFinishedCount >= batchTotalCount;
+  const activeBatchTask =
+    batchTasks.find((task) => task.status === "parsing") ||
+    batchTasks.find((task) => task.status === "downloading") ||
+    batchTasks.find((task) => task.status === "queued");
+  const activeBatchIndex = activeBatchTask ? batchTaskIds.indexOf(activeBatchTask.id) + 1 : Math.min(batchFinishedCount + 1, batchTotalCount);
+  const batchDownloadProgress = calculateTaskProgress(batchTasks);
+  const batchProgressLabel = isBatchComplete ? "下载完成" : activeBatchTask?.status === "parsing" ? "正在解析第" : "正在下载第";
+  const batchStatusMessage = isBatchComplete
+    ? `下载完成：成功 ${batchDoneCount} 个，失败/停止 ${batchFailedCount} 个`
+    : batchTotalCount > 0
+      ? activeBatchTask?.message || "下载任务处理中"
+      : "素材库已准备好";
+  const profileTasks = profileTaskIds.map((id) => tasks[id]).filter(Boolean);
+  const profileDoneCount = profileTasks.filter((task) => task.status === "done").length;
+  const profileFailedCount = profileTasks.filter((task) => task.status === "failed").length;
+  const failedProfileTasks = profileTasks.filter((task) => task.status === "failed");
+  const profileFinishedCount = profileDoneCount + profileFailedCount;
+  const profileTotalCount = profileTaskIds.length;
+  const isProfileDownloadComplete = profileTotalCount > 0 && profileFinishedCount >= profileTotalCount;
+  const profileDownloadProgress = calculateTaskProgress(profileTasks);
+  const activeProfileTask =
+    profileTasks.find((task) => task.status === "parsing") ||
+    profileTasks.find((task) => task.status === "downloading") ||
+    profileTasks.find((task) => task.status === "queued");
+  const activeProfileIndex = activeProfileTask ? profileTaskIds.indexOf(activeProfileTask.id) + 1 : Math.min(profileFinishedCount + 1, profileTotalCount);
+  const profileDownloadLabel = isProfileDownloadComplete
+    ? "下载完成"
+    : activeProfileTask?.status === "parsing"
+      ? `正在解析第 ${activeProfileIndex} / ${profileTotalCount} 个`
+      : activeProfileTask?.status === "queued"
+        ? `等待下载第 ${activeProfileIndex} / ${profileTotalCount} 个`
+        : `正在下载第 ${activeProfileIndex || profileFinishedCount} / ${profileTotalCount} 个`;
+  const profileBatchKey = profileTaskIds.length > 0 ? `${profileName || "未命名博主"}::${profileTaskIds.join("|")}` : "";
+  const selectedProfileItems = profileItems.filter((item) => selectedProfileItemIds.has(item.id));
+  const selectedProfileCount = selectedProfileItems.length;
+  const allProfileItemsSelected = profileItems.length > 0 && selectedProfileCount === profileItems.length;
+
+  useEffect(() => {
+    const offDownloads = window.shortVideoAssistant.onDownloadEvent((event) => {
+      setTasks((current) => ({ ...current, [event.task.id]: event.task }));
+    });
+    const offProfile = window.shortVideoAssistant.onProfileCollectEvent((event) => {
+      setProfileProgress(event);
+    });
+    const offTranscription = window.shortVideoAssistant.onTranscriptionEvent((event) => {
+      setTranscriptionProgress(event);
+      setTranscribing(event.phase === "scanning" || event.phase === "transcribing");
+    });
+    const offCopywriting = window.shortVideoAssistant.onCopywritingEvent((event) => {
+      setCopywritingProgress(event);
+      setCopywritingBusy(event.phase === "downloading" || event.phase === "transcribing");
+    });
+    return () => {
+      offDownloads();
+      offProfile();
+      offTranscription();
+      offCopywriting();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!notice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setNotice(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (cloudSettingsOpen) {
+        handleCloseCloudSettings();
+      } else if (copywritingDone) {
+        setCopywritingDone(undefined);
+      } else if (profileListOpen) {
+        setProfileListOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [cloudSettingsOpen, copywritingDone, profileListOpen, cloudApiKey, cloudKeySaved, cloudConnection.state]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncWeixinAuthStatus = async (notifyOnLogin: boolean) => {
+      try {
+        const status = await window.shortVideoAssistant.getWeixinAuthStatus();
+        if (cancelled) {
+          return;
+        }
+        const wasLoggedIn = weixinAuthLoggedInRef.current;
+        weixinAuthLoggedInRef.current = status.loggedIn;
+        setWeixinAuthLoggedIn(status.loggedIn);
+        if (notifyOnLogin && !wasLoggedIn && status.loggedIn) {
+          setNotice("视频号授权成功，现在可以粘贴视频号链接下载或提取文案了");
+        }
+      } catch {
+        // Ignore transient status check failures.
+      }
+    };
+
+    void syncWeixinAuthStatus(false);
+    const handleFocus = () => {
+      void syncWeixinAuthStatus(true);
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const restoreCloudConnection = async () => {
+      try {
+        const status = await window.shortVideoAssistant.getCloudAsrKeyStatus();
+        if (cancelled || !status.saved) {
+          return;
+        }
+        setCloudKeySaved(true);
+        setCloudConnection({ state: "checking", message: "正在验证已安全保存的 API Key..." });
+        const result = await window.shortVideoAssistant.validateCloudAsr();
+        if (!cancelled) {
+          setCloudConnection({
+            state: result.ok ? "connected" : "failed",
+            message: result.ok ? "已连接，API Key 已由系统安全保存" : result.message || "已保存的 API Key 连接失败"
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setCloudConnection({
+            state: "failed",
+            message: error instanceof Error ? error.message : "读取已保存的 API Key 失败"
+          });
+        }
+      }
+    };
+    void restoreCloudConnection();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleDownload() {
+    setBusy(true);
+    setBatchTaskIds([]);
+    setNotice("已开始下载");
+    try {
+      const started = await window.shortVideoAssistant.startBatch(input, videoOnlyOptions);
+      setBatchTaskIds(started.map((task) => task.id));
+      mergeTasks(started);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "下载启动失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProfileCollect() {
+    setProfileBusy(true);
+    setProfileItems([]);
+    setSelectedProfileItemIds(new Set());
+    setProfileWorkTotal(0);
+    setProfileFilteredCount(0);
+    setProfileTaskIds([]);
+    setProfileName("");
+    setProfileListOpen(false);
+    setProfileAutoTranscribeBatchKey("");
+    setProfileProgress({ phase: "opening", progress: 3, message: "准备打开博主主页", collectedCount: 0 });
+    setNotice("正在读取博主主页作品");
+    try {
+      const result = await window.shortVideoAssistant.collectProfile(profileText);
+      const totalCount = result.totalCount || result.items.length;
+      const filteredCount = result.filteredCount || 0;
+      const doneMessage =
+        result.items.length && result.warnings.length > 0
+          ? result.warnings[0]
+          : filteredCount > 0
+            ? `读取完成，共 ${totalCount} 条作品，已过滤 ${filteredCount} 条非视频，视频 ${result.items.length} 条`
+            : `读取完成，共 ${result.items.length} 条作品`;
+      setProfileItems(result.items);
+      setSelectedProfileItemIds(new Set(result.items.map((item) => item.id)));
+      setProfileWorkTotal(totalCount);
+      setProfileFilteredCount(filteredCount);
+      setProfileName(result.profileName || "未命名博主");
+      setProfileProgress({
+        phase: result.items.length ? "done" : "failed",
+        progress: 100,
+        message: result.items.length ? doneMessage : result.warnings[0] || "没有读取到作品",
+        collectedCount: result.items.length
+      });
+      if (result.items.length > 0) {
+        const nextProfileName = result.profileName || "未命名博主";
+        setProfileListOpen(!profileAutoDownload);
+        setNotice(profileAutoDownload ? `${doneMessage}，已按设置自动开始下载` : `${doneMessage}，可在弹窗确认后下载全部`);
+        if (profileAutoDownload) {
+          try {
+            await startProfileDownload(result.items, nextProfileName);
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : "下载启动失败");
+          }
+        }
+      } else {
+        setNotice("没有读取到作品");
+      }
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "主页读取失败";
+      setProfileProgress({ phase: "failed", progress: 100, message: text, collectedCount: 0 });
+      setNotice(text);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function handleProfileDownload() {
+    if (selectedProfileItems.length === 0) {
+      setNotice(profileItems.length === 0 ? "请先读取博主主页作品" : "请至少选择一条要下载的作品");
+      return;
+    }
+
+    setProfileBusy(true);
+    try {
+      await startProfileDownload(selectedProfileItems, profileName || "未命名博主");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "下载启动失败");
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function startProfileDownload(items: ProfileVideoItem[], folderName: string) {
+    if (items.length === 0) {
+      setNotice("请先读取博主主页作品");
+      return;
+    }
+    if (profileAutoTranscribe && transcriptionMode === "cloud" && cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+      setNotice("请先输入 API Key 并验证云端连接，再开始下载后批量转文本");
+      return;
+    }
+
+    setProfileAutoTranscribeBatchKey("");
+    setNotice("主页作品已开始下载");
+    const fileNamePrefixes = createProfileFileNamePrefixes(items);
+    const started = await window.shortVideoAssistant.startBatch(
+      items.map((item) => item.sourceUrl).join("\n"),
+      videoOnlyOptions,
+      folderName,
+      fileNamePrefixes
+    );
+    setProfileTaskIds(started.map((task) => task.id));
+    mergeTasks(started);
+    setNotice(`开始下载 ${started.length} 条作品，保存到博主文件夹：${folderName}`);
+  }
+
+  async function handleTranscribeProfileDownloads() {
+    const folderName = profileName || "未命名博主";
+    setTranscribing(true);
+    setTranscriptionProgress({
+      phase: "scanning",
+      progress: 1,
+      message: `正在准备转换「${folderName}」文件夹里的视频`,
+      currentIndex: 0,
+      total: 0
+    });
+    setNotice(`主页视频已下载完成，正在使用${transcriptionMode === "cloud" ? "云端算力" : "本地模式"}批量转文本`);
+    try {
+      const result = await window.shortVideoAssistant.transcribeLibraryVideoFolder(
+        folderName,
+        transcriptionMode,
+        transcriptionMode === "cloud" ? { apiKey: cloudApiKey.trim(), exportTimeline: cloudExportTimeline } : undefined
+      );
+      setLastTranscriptionRun({ ...result, mode: transcriptionMode });
+      setNotice(
+        `主页视频转文本完成：成功 ${result.completed} 个，失败 ${result.failed} 个，结果已保存：${result.outputPath}${result.timelineOutputPath ? `，时间轴文案：${result.timelineOutputPath}` : ""}`
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "主页视频转文本失败";
+      setTranscriptionProgress({
+        phase: "failed",
+        progress: 100,
+        message: text,
+        currentIndex: 0,
+        total: 0
+      });
+      setNotice(text);
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  async function handleRetryFailedProfileDownloads() {
+    if (failedProfileTasks.length === 0) {
+      setNotice("当前没有失败的视频需要重试");
+      return;
+    }
+
+    setProfileBusy(true);
+    setNotice(`正在重试 ${failedProfileTasks.length} 个失败视频`);
+    try {
+      const folderName = profileName || "未命名博主";
+      const failedIds = new Set(failedProfileTasks.map((task) => task.id));
+      const failedItems = failedProfileTasks.map((task) => {
+        return profileItems.find((item) => item.sourceUrl === task.sourceUrl) || {
+          id: task.id,
+          sourceUrl: task.sourceUrl,
+          title: task.title,
+          platform: task.platform
+        };
+      });
+      const started = await window.shortVideoAssistant.startBatch(
+        failedProfileTasks.map((task) => task.sourceUrl).join("\n"),
+        videoOnlyOptions,
+        folderName,
+        createProfileFileNamePrefixes(failedItems)
+      );
+      setProfileTaskIds((current) => [...current.filter((taskId) => !failedIds.has(taskId)), ...started.map((task) => task.id)]);
+      mergeTasks(started);
+      setNotice(`已重新下载 ${started.length} 个失败视频，保存到博主文件夹：${folderName}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "重试下载失败");
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function handlePauseDownloads() {
+    await window.shortVideoAssistant.pauseDownloads();
+    setDownloadsPaused(true);
+    setNotice("已暂停后续下载，当前正在下载的任务完成后会停住");
+  }
+
+  async function handleResumeDownloads() {
+    await window.shortVideoAssistant.resumeDownloads();
+    setDownloadsPaused(false);
+    setNotice("已继续下载");
+  }
+
+  async function handleOpenProfilePage() {
+    if (!profileText.trim()) {
+      setNotice("请先粘贴博主主页分享链接");
+      return;
+    }
+    try {
+      await window.shortVideoAssistant.openProfilePage(profileText);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开博主主页失败");
+    }
+  }
+
+  async function handleOpenDouyinAuth() {
+    try {
+      await window.shortVideoAssistant.openDouyinAuth();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开抖音授权页面失败");
+    }
+  }
+
+  async function handleOpenWeixinAuth() {
+    setWeixinAuthOpening(true);
+    try {
+      await window.shortVideoAssistant.openWeixinAuth();
+      setNotice("请在弹出的腾讯元宝窗口完成登录，登录成功后关闭窗口即可下载视频号视频");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开视频号授权页面失败");
+    } finally {
+      setWeixinAuthOpening(false);
+    }
+  }
+
+  async function handleOpenLibrary() {
+    try {
+      await window.shortVideoAssistant.openLibrary();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开素材库失败");
+    }
+  }
+
+  function handleSelectCloudMode() {
+    setTranscriptionMode("cloud");
+    if (cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+    }
+  }
+
+  function handleCloseCloudSettings() {
+    if (!cloudApiKey.trim() && !cloudKeySaved && cloudConnection.state !== "connected") {
+      setTranscriptionMode("local");
+    }
+    setCloudSettingsOpen(false);
+  }
+
+  async function handleValidateCloudAsr() {
+    if (!cloudApiKey.trim() && !cloudKeySaved) {
+      setCloudConnection({ state: "failed", message: "请先输入 API Key" });
+      return;
+    }
+    setCloudConnection({ state: "checking", message: "正在连接云端算力..." });
+    try {
+      const result = await window.shortVideoAssistant.validateCloudAsr(cloudApiKey.trim() || undefined);
+      if (result.ok) {
+        setCloudKeySaved(true);
+        setCloudApiKey("");
+      }
+      setCloudConnection({
+        state: result.ok ? "connected" : "failed",
+        message: result.ok ? "已连接，API Key 已由系统安全保存" : result.message || "连接失败"
+      });
+    } catch (error) {
+      setCloudConnection({
+        state: "failed",
+        message: error instanceof Error ? error.message : "连接失败"
+      });
+    }
+  }
+
+  async function handleClearCloudApiKey() {
+    try {
+      await window.shortVideoAssistant.clearCloudAsrKey();
+      setCloudApiKey("");
+      setCloudKeySaved(false);
+      setCloudConnection({ state: "idle", message: "已清除保存的 API Key" });
+      setTranscriptionMode("local");
+    } catch (error) {
+      setCloudConnection({
+        state: "failed",
+        message: error instanceof Error ? error.message : "清除 API Key 失败"
+      });
+    }
+  }
+
+  async function handleTranscribeSelection(selection: "files" | "folder") {
+    if (transcriptionMode === "cloud" && cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+      setNotice("请先输入 API Key 并验证云端连接");
+      return;
+    }
+
+    setTranscribing(true);
+    const previousProgress = transcriptionProgress;
+    setTranscriptionProgress({
+      phase: "scanning",
+      progress: 1,
+      message: selection === "files" ? "请选择一个或多个视频" : "请选择视频文件夹",
+      currentIndex: 0,
+      total: 0
+    });
+    try {
+      const options =
+        transcriptionMode === "cloud"
+          ? { apiKey: cloudApiKey.trim(), exportTimeline: cloudExportTimeline }
+          : undefined;
+      const result =
+        selection === "files"
+          ? await window.shortVideoAssistant.transcribeVideoFiles(transcriptionMode, options)
+          : await window.shortVideoAssistant.transcribeVideoFolder(transcriptionMode, options);
+      if (!result) {
+        setTranscriptionProgress(previousProgress);
+        setNotice("已取消转换，没有消耗云端 API 额度");
+        return;
+      }
+      setLastTranscriptionRun({ ...result, mode: transcriptionMode });
+      setNotice(
+        `视频转文字完成：成功 ${result.completed} 个，失败 ${result.failed} 个，结果已保存：${result.outputPath}${result.timelineOutputPath ? `，时间轴文案：${result.timelineOutputPath}` : ""}`
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "视频转文字失败";
+      setTranscriptionProgress({
+        phase: "failed",
+        progress: 100,
+        message: text,
+        currentIndex: 0,
+        total: 0
+      });
+      setNotice(text);
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  async function handleRetryFailedTranscriptions() {
+    if (!lastTranscriptionRun || lastTranscriptionRun.mode !== "cloud" || lastTranscriptionRun.failed === 0) {
+      setNotice("当前没有可重试的云端失败任务");
+      return;
+    }
+    if (cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+      setNotice("请先连接云端算力，再重试失败任务");
+      return;
+    }
+
+    setTranscribing(true);
+    setTranscriptionProgress({
+      phase: "scanning",
+      progress: 1,
+      message: `准备重试 ${lastTranscriptionRun.failed} 个失败任务`,
+      currentIndex: 0,
+      total: lastTranscriptionRun.failed,
+      outputPath: lastTranscriptionRun.outputPath
+    });
+    try {
+      const result = await window.shortVideoAssistant.retryFailedTranscriptions(lastTranscriptionRun.outputPath, {
+        apiKey: cloudApiKey.trim(),
+        exportTimeline: cloudExportTimeline
+      });
+      setLastTranscriptionRun({ ...result, mode: "cloud" });
+      setNotice(`失败任务重试完成：当前成功 ${result.completed} 个，仍失败 ${result.failed} 个，原 TXT 已更新`);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "重试失败任务时发生错误";
+      setTranscriptionProgress({
+        phase: "failed",
+        progress: 100,
+        message: text,
+        currentIndex: 0,
+        total: lastTranscriptionRun.failed,
+        outputPath: lastTranscriptionRun.outputPath
+      });
+      setNotice(text);
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  async function handleExtractCopywriting() {
+    if (!copywritingInput.trim()) {
+      setNotice("请先粘贴需要提取文案的分享链接或文案");
+      return;
+    }
+    if (transcriptionMode === "cloud" && cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+      setNotice("请先输入 API Key 并验证云端连接");
+      return;
+    }
+
+    setCopywritingBusy(true);
+    setCopywritingDone(undefined);
+    setCopywritingProgress({
+      phase: "downloading",
+      progress: 1,
+      message: "准备解析并下载视频",
+      currentIndex: 0,
+      total: 0
+    });
+    try {
+      const result = await window.shortVideoAssistant.extractCopywriting(
+        copywritingInput,
+        transcriptionMode,
+        {
+          apiKey: transcriptionMode === "cloud" ? cloudApiKey.trim() : undefined,
+          exportTimeline: transcriptionMode === "cloud" ? cloudExportTimeline : undefined,
+          keepSourceVideo: copywritingKeepSourceVideo
+        }
+      );
+      const doneMessage = `文案提取完成：成功 ${result.completed} 个，失败 ${result.failed} 个，${copywritingKeepSourceVideo ? "已保存原视频" : "已清理原视频"}${result.timelineOutputPath ? "，已同时导出时间轴文案" : ""}`;
+      setCopywritingDone({ outputPath: result.outputPath, message: doneMessage });
+      setNotice(`${doneMessage}，结果已保存：${result.outputPath}`);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "文案提取失败";
+      setCopywritingProgress({
+        phase: "failed",
+        progress: 100,
+        message: text,
+        currentIndex: 0,
+        total: 0
+      });
+      setNotice(text);
+    } finally {
+      setCopywritingBusy(false);
+    }
+  }
+
+  async function handleOpenCopywritingOutput() {
+    if (!copywritingDone?.outputPath) {
+      return;
+    }
+    try {
+      await window.shortVideoAssistant.openTextFile(copywritingDone.outputPath);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开文本文件失败");
+    }
+  }
+
+  async function handleOpenTranscriptionOutput() {
+    if (!transcriptionProgress.outputPath) {
+      setNotice("请先完成一次视频转文本，生成 txt 文件后就可以打开");
+      return;
+    }
+    try {
+      await window.shortVideoAssistant.openTextFile(transcriptionProgress.outputPath);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开文本文件失败");
+    }
+  }
+
+  function mergeTasks(started: DownloadTask[]) {
+    setTasks((current) => {
+      const next = { ...current };
+      for (const task of started) {
+        next[task.id] = task;
+      }
+      return next;
+    });
+  }
+
+  function createProfileFileNamePrefixes(items: ProfileVideoItem[]): Record<string, string> {
+    const orderedItems = profileItems.length > 0 ? profileItems : items;
+    const publishOrders = new Map(orderedItems.map((item, index) => [item.id, orderedItems.length - index]));
+    return Object.fromEntries(
+      items.map((item, index) => [item.sourceUrl, `第${publishOrders.get(item.id) ?? items.length - index}条`])
+    );
+  }
+
+  function toggleProfileItemSelection(itemId: string) {
+    setSelectedProfileItemIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  }
+
+  function toggleAllProfileItems() {
+    setSelectedProfileItemIds(allProfileItemsSelected ? new Set() : new Set(profileItems.map((item) => item.id)));
+  }
+
+  function handleClearProfileList() {
+    const clearedTaskIds = new Set(profileTaskIds);
+    setTasks((current) => {
+      const next = { ...current };
+      for (const taskId of clearedTaskIds) {
+        delete next[taskId];
+      }
+      return next;
+    });
+    setProfileItems([]);
+    setSelectedProfileItemIds(new Set());
+    setProfileWorkTotal(0);
+    setProfileFilteredCount(0);
+    setProfileTaskIds([]);
+    setProfileName("");
+    setProfileText("");
+    setProfileListOpen(false);
+    setProfileAutoTranscribeBatchKey("");
+    setDownloadsPaused(false);
+    setProfileProgress({
+      phase: "done",
+      progress: 0,
+      message: "等待读取主页作品",
+      collectedCount: 0
+    });
+    setNotice("主页列表已清空");
+  }
+
+  const canRun = input.trim().length > 0 && !busy;
+  const canExtractCopywriting = copywritingInput.trim().length > 0 && !copywritingBusy && !transcribing;
+  const canProfileCollect = profileText.trim().length > 0 && !profileBusy;
+  const hasActiveDownloads = allTasks.some((task) => task.status === "queued" || task.status === "parsing" || task.status === "downloading");
+  const hasActiveProfileDownloads = profileTasks.some(
+    (task) => task.status === "queued" || task.status === "parsing" || task.status === "downloading"
+  );
+  const hasProfileListState =
+    profileItems.length > 0 || profileTaskIds.length > 0 || profileProgress.progress > 0 || profileProgress.phase === "failed";
+  const canClearProfileList = hasProfileListState && !profileBusy && !hasActiveProfileDownloads;
+  const canProfileDownload = selectedProfileCount > 0 && !profileBusy && !copywritingBusy && !transcribing && !hasActiveDownloads;
+
+  useEffect(() => {
+    if (downloadsPaused && !hasActiveDownloads) {
+      setDownloadsPaused(false);
+    }
+  }, [downloadsPaused, hasActiveDownloads]);
+
+  useEffect(() => {
+    if (!profileAutoTranscribe || !profileBatchKey || !isProfileDownloadComplete || profileDoneCount === 0) {
+      return;
+    }
+    if (profileAutoTranscribeBatchKey === profileBatchKey || transcribing || copywritingBusy) {
+      return;
+    }
+    if (transcriptionMode === "cloud" && cloudConnection.state !== "connected") {
+      setCloudSettingsOpen(true);
+      setNotice("主页视频已下载完成，请先连接云端算力后再自动转文本");
+      return;
+    }
+
+    setProfileAutoTranscribeBatchKey(profileBatchKey);
+    void handleTranscribeProfileDownloads();
+  }, [
+    profileAutoTranscribe,
+    profileBatchKey,
+    isProfileDownloadComplete,
+    profileDoneCount,
+    profileAutoTranscribeBatchKey,
+    transcribing,
+    copywritingBusy,
+    transcriptionMode,
+    cloudConnection.state,
+    cloudExportTimeline
+  ]);
+
+  return (
+    <div className="min-h-screen bg-[#f5f6f7] text-ink">
+      <header className="border-b border-black/5 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 place-items-center rounded-lg bg-wechat-500 text-white">
+              <Download size={22} />
+            </div>
+            <div>
+              <h1 className="text-xl font-semibold">短视频采集助手</h1>
+              <p className="text-sm text-slate-500">短视频素材采集与转文字工具</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button className="btn-secondary" onClick={handleOpenDouyinAuth}>
+              <KeyRound size={16} />
+              抖音授权
+            </button>
+            <button
+              className="btn-secondary"
+              disabled={weixinAuthOpening}
+              onClick={handleOpenWeixinAuth}
+              title={
+                weixinAuthLoggedIn
+                  ? "已登录腾讯元宝，可直接下载视频号视频；点击可管理登录"
+                  : "下载微信视频号前，请先点击登录腾讯元宝网页版"
+              }
+            >
+              {weixinAuthOpening ? <RefreshCw className="animate-spin" size={16} /> : <KeyRound size={16} />}
+              <span>视频号授权</span>
+              {weixinAuthLoggedIn && <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="已授权" />}
+            </button>
+            <button className="btn-secondary" onClick={handleOpenLibrary}>
+              <FolderOpen size={16} />
+              打开素材库
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-7xl grid-cols-2 gap-4 px-6 py-4">
+          <section className="panel">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">单个视频下载</h2>
+                <p className="text-sm text-slate-500">请粘贴完整分享文案。</p>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full bg-wechat-50 px-3 py-1 text-sm text-wechat-700">
+                <ShieldCheck size={15} />
+                浏览器授权解析
+              </div>
+            </div>
+
+            <textarea
+              className="text-area h-36"
+              aria-label="单个视频分享文案或链接"
+              placeholder={sampleText}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+            />
+
+            <div className="mt-5 flex items-center justify-between">
+              <p className="min-w-0 line-clamp-2 text-sm leading-5 text-slate-500" aria-live="polite">{batchStatusMessage}</p>
+              <div className="flex gap-3">
+                <button className="btn-primary" disabled={!canRun} onClick={handleDownload}>
+                  {busy ? <RefreshCw className="animate-spin" size={16} /> : <Download size={16} />}
+                  下载
+                </button>
+              </div>
+            </div>
+            {busy && <ProgressPulse />}
+            {batchTotalCount > 0 && (
+              <div className="mt-4 rounded-md border border-black/10 bg-slate-50 p-3.5">
+                <ProgressBar progress={batchDownloadProgress} tone={isBatchComplete && batchFailedCount > 0 ? "warning" : "normal"} />
+                <div className="mt-3 flex items-center justify-between gap-3 text-sm text-slate-600">
+                  <span className="font-medium text-slate-700">
+                    {isBatchComplete ? batchProgressLabel : `${batchProgressLabel} ${activeBatchIndex || batchFinishedCount} / ${batchTotalCount} 个`}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs text-slate-500">
+                    完成 {batchDoneCount}，失败/停止 {batchFailedCount}
+                  </span>
+                </div>
+                {!isBatchComplete && activeBatchTask && (
+                  <p className="mt-2 line-clamp-2 break-words text-sm leading-5 text-slate-500">{activeBatchTask.message || activeBatchTask.title}</p>
+                )}
+                {isBatchComplete && batchFailedCount === 0 && (
+                  <p className="mt-2 text-sm leading-5 text-slate-500">全部任务已处理完成。</p>
+                )}
+                {isBatchComplete && firstBatchFailure && (
+                  <p className="mt-2 line-clamp-2 break-words text-sm leading-5 text-red-600">
+                    失败原因：{firstBatchFailure.message || "下载失败"}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">文案提取</h2>
+                <p className="text-sm text-slate-500">粘贴分享文案，自动下载视频并提取成 txt。</p>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full bg-slate-50 px-3 py-1 text-sm text-slate-500">
+                <FileText size={15} />
+                {transcriptionMode === "local" ? "本地模式" : "云端算力"}
+              </div>
+            </div>
+            <textarea
+              className="text-area h-36"
+              aria-label="需要提取文案的视频分享文案或链接"
+              placeholder={copywritingSample}
+              value={copywritingInput}
+              onChange={(event) => setCopywritingInput(event.target.value)}
+            />
+            <div className="mt-5 flex items-center justify-between gap-4">
+              <label className="flex min-w-0 items-center gap-2 text-sm text-slate-500">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-wechat-500"
+                  checked={copywritingKeepSourceVideo}
+                  disabled={copywritingBusy}
+                  onChange={(event) => setCopywritingKeepSourceVideo(event.target.checked)}
+                />
+                保存原视频
+              </label>
+              <div className="flex items-center gap-3">
+                <p className="hidden max-w-52 truncate text-sm text-slate-500 xl:block">{copywritingProgress.message}</p>
+                <button className="btn-primary shrink-0" disabled={!canExtractCopywriting} onClick={handleExtractCopywriting}>
+                  {copywritingBusy ? <RefreshCw className="animate-spin" size={16} /> : <FileText size={16} />}
+                  开始提取
+                </button>
+              </div>
+            </div>
+            {(copywritingBusy || copywritingProgress.phase === "done" || copywritingProgress.phase === "failed") && (
+              <div className="mt-4 rounded-md border border-black/10 bg-slate-50 p-3.5">
+                <ProgressBar
+                  progress={copywritingProgress.progress}
+                  tone={copywritingProgress.phase === "failed" ? "error" : "normal"}
+                />
+                <div className="mt-3 flex items-center justify-between gap-3 text-sm text-slate-600">
+                  <span className="font-medium text-slate-700">
+                    {copywritingProgress.phase === "done"
+                      ? "提取完成"
+                      : copywritingProgress.phase === "failed"
+                        ? "提取失败"
+                        : copywritingProgress.phase === "downloading"
+                          ? "正在下载视频"
+                          : "正在转换文本"}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs text-slate-500">
+                    {copywritingProgress.total > 0 ? `${copywritingProgress.currentIndex}/${copywritingProgress.total}` : "准备中"}
+                  </span>
+                </div>
+                {copywritingProgress.outputPath && (
+                  <p className="mt-2 break-all text-xs leading-5 text-slate-400">{copywritingProgress.outputPath}</p>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">博主主页批量</h2>
+                <label className="mt-1 flex items-center gap-2 text-sm leading-5 text-slate-500">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-slate-300 accent-wechat-500"
+                    checked={profileAutoDownload}
+                    disabled={profileBusy}
+                    onChange={(event) => setProfileAutoDownload(event.target.checked)}
+                  />
+                  读取完后直接下载
+                </label>
+              </div>
+              <button
+                className="icon-button"
+                disabled={!profileText.trim()}
+                title={profileText.trim() ? "打开博主主页" : "粘贴主页链接后可打开"}
+                onClick={handleOpenProfilePage}
+              >
+                <UserRound size={18} />
+              </button>
+            </div>
+            <textarea
+              className="text-area h-24"
+              aria-label="博主主页分享文案或链接"
+              placeholder={profileSample}
+              value={profileText}
+              onChange={(event) => setProfileText(event.target.value)}
+            />
+            <div className="mt-4">
+              <ProgressBar progress={profileProgress.progress} tone={profileProgress.phase === "failed" ? "error" : "normal"} />
+              <div className="mt-2 flex items-start justify-between gap-4 text-sm text-slate-500">
+                <span className="min-w-0 leading-5">{profileProgress.message}</span>
+                <span>{profileProgress.collectedCount} 条</span>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-black/10 px-3 py-2">
+              <label className="flex min-w-0 items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-wechat-500"
+                  checked={profileAutoTranscribe}
+                  disabled={copywritingBusy || transcribing}
+                  onChange={(event) => setProfileAutoTranscribe(event.target.checked)}
+                />
+                下载完成后批量转文本
+              </label>
+              <span className="shrink-0 text-xs text-slate-400">
+                使用{transcriptionMode === "cloud" ? "云端算力" : "本地模式"}
+              </span>
+            </div>
+            {profileTotalCount > 0 && (
+              <div className="mt-4 rounded-md border border-black/10 bg-slate-50 p-3.5">
+                <ProgressBar progress={profileDownloadProgress} />
+                <div className="mt-3 flex items-center justify-between gap-3 text-sm text-slate-600">
+                  <span className="font-medium text-slate-700">{profileDownloadLabel}</span>
+                  <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs text-slate-500">
+                    完成 {profileDoneCount}，失败/停止 {profileFailedCount}
+                  </span>
+                </div>
+                {!isProfileDownloadComplete && activeProfileTask && (
+                  <p className="mt-2 line-clamp-2 break-words text-sm leading-5 text-slate-500">{activeProfileTask.title}</p>
+                )}
+                {isProfileDownloadComplete && <p className="mt-2 text-sm leading-5 text-slate-500">全部任务已处理完成。</p>}
+              </div>
+            )}
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <button className="btn-secondary px-3" disabled={!canProfileCollect} onClick={handleProfileCollect}>
+                {profileBusy ? <RefreshCw className="animate-spin" size={16} /> : <Search size={16} />}
+                读取作品
+              </button>
+              <button className="btn-primary px-3" disabled={!canProfileDownload} onClick={handleProfileDownload}>
+                <Download size={16} />
+                下载已选
+              </button>
+              <button className="btn-secondary px-3" disabled={profileBusy || failedProfileTasks.length === 0} onClick={handleRetryFailedProfileDownloads}>
+                <RefreshCw size={16} />
+                重试失败
+              </button>
+              <button className="btn-secondary px-3" disabled={!hasActiveDownloads || downloadsPaused} onClick={handlePauseDownloads}>
+                <PauseCircle size={16} />
+                暂停下载
+              </button>
+              <button className="btn-primary px-3" disabled={!downloadsPaused} onClick={handleResumeDownloads}>
+                <PlayCircle size={16} />
+                继续下载
+              </button>
+              <button className="btn-secondary px-3" disabled={!canClearProfileList} onClick={handleClearProfileList}>
+                <Trash2 size={16} />
+                清空列表
+              </button>
+            </div>
+            {profileItems.length > 0 && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-md bg-wechat-50 px-3 py-2 text-sm text-wechat-700">
+                <span className="min-w-0 truncate">
+                  已读取 {profileItems.length} 条视频
+                  {profileFilteredCount > 0 ? `，已过滤 ${profileFilteredCount} 条非视频` : ""}，保存到「{profileName || "未命名博主"}」文件夹。
+                </span>
+                <button className="shrink-0 font-medium hover:text-wechat-800" onClick={() => setProfileListOpen(true)}>
+                  查看作品
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-semibold">视频转文本</h2>
+              <button
+                className="icon-button"
+                disabled={!transcriptionProgress.outputPath}
+                title={transcriptionProgress.outputPath ? "打开导出的 txt 文件" : "生成 txt 后可打开"}
+                onClick={handleOpenTranscriptionOutput}
+              >
+                <FileText size={18} />
+              </button>
+            </div>
+            <p className="mb-4 text-sm leading-5 text-slate-500">可选择单个或多个视频，也可以选择文件夹批量转换。</p>
+            <div className="mb-4 grid grid-cols-2 rounded-md bg-slate-100 p-1 text-sm">
+              <button
+                className={`flex items-center justify-center gap-2 rounded px-3 py-2 font-medium transition ${transcriptionMode === "local" ? "bg-white text-wechat-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                disabled={transcribing || copywritingBusy}
+                onClick={() => setTranscriptionMode("local")}
+              >
+                <FolderOpen size={15} />
+                本地模式
+              </button>
+              <button
+                className={`flex items-center justify-center gap-2 rounded px-3 py-2 font-medium transition ${transcriptionMode === "cloud" ? "bg-white text-wechat-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                disabled={transcribing || copywritingBusy}
+                onClick={handleSelectCloudMode}
+              >
+                <Cloud size={15} />
+                云端算力
+              </button>
+            </div>
+            <div className="mb-4 flex items-center justify-between gap-3 text-xs leading-5 text-slate-400">
+              <span>{transcriptionMode === "local" ? "本地模式使用当前 SenseVoiceSmall 速度优先方案。" : "云端算力会上传提取后的音频，减少本地识别压力。"}</span>
+              {transcriptionMode === "cloud" && (
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={
+                      cloudConnection.state === "connected"
+                        ? "text-wechat-700"
+                        : cloudConnection.state === "failed"
+                          ? "text-red-600"
+                          : "text-slate-500"
+                    }
+                  >
+                    {cloudConnection.state === "connected"
+                      ? "已连接"
+                      : cloudConnection.state === "checking"
+                        ? "连接中"
+                        : cloudConnection.state === "failed"
+                          ? "连接失败"
+                          : "未连接"}
+                  </span>
+                  <button
+                    className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 transition hover:border-wechat-300 hover:text-wechat-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={transcribing || copywritingBusy}
+                    onClick={() => setCloudSettingsOpen(true)}
+                  >
+                    <Settings2 size={14} />
+                    算力设置
+                  </button>
+                </div>
+              )}
+            </div>
+            {transcriptionMode === "cloud" && (
+              <label className="mb-4 flex cursor-pointer items-start gap-2.5 rounded-md border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-600 transition hover:border-wechat-300">
+                <input
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#07c160]"
+                  type="checkbox"
+                  checked={cloudExportTimeline}
+                  disabled={transcribing || copywritingBusy}
+                  onChange={(event) => setCloudExportTimeline(event.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-slate-700">同时导出时间轴文案</span>
+                  <span className="mt-0.5 block text-xs leading-5 text-slate-400">额外生成一份带分句开始和结束时间的 TXT，默认不勾选。</span>
+                </span>
+              </label>
+            )}
+            <ProgressBar progress={transcriptionProgress.progress} tone={transcriptionProgress.phase === "failed" ? "error" : "normal"} />
+            <div className="mt-2 flex items-start justify-between gap-3 text-sm text-slate-500">
+              <span className="min-w-0 line-clamp-2 leading-5">{transcriptionProgress.message}</span>
+              <span className="shrink-0">
+                {transcriptionProgress.total > 0 ? `${transcriptionProgress.currentIndex}/${transcriptionProgress.total}` : ""}
+              </span>
+            </div>
+            {transcriptionProgress.outputPath && (
+              <p className="mt-2 break-all text-xs leading-5 text-slate-400">{transcriptionProgress.outputPath}</p>
+            )}
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <button
+                className="btn-secondary w-full"
+                disabled={transcribing || copywritingBusy}
+                onClick={() => handleTranscribeSelection("files")}
+              >
+                {transcribing ? <RefreshCw className="animate-spin" size={16} /> : <FileVideo2 size={16} />}
+                选择视频
+              </button>
+              <button
+                className="btn-primary w-full"
+                disabled={transcribing || copywritingBusy}
+                onClick={() => handleTranscribeSelection("folder")}
+              >
+                {transcribing ? <RefreshCw className="animate-spin" size={16} /> : <FolderOpen size={16} />}
+                选择文件夹
+              </button>
+            </div>
+            {lastTranscriptionRun?.mode === "cloud" && lastTranscriptionRun.failed > 0 && (
+              <button
+                className="btn-secondary mt-3 w-full border-amber-200 text-amber-700 hover:border-amber-300 hover:text-amber-800"
+                disabled={transcribing || copywritingBusy}
+                onClick={handleRetryFailedTranscriptions}
+              >
+                <RefreshCw size={16} />
+                重试失败任务（{lastTranscriptionRun.failed}）
+              </button>
+            )}
+          </section>
+      </main>
+      {profileListOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setProfileListOpen(false);
+          }}
+        >
+          <div className="flex max-h-[86vh] w-full max-w-3xl flex-col rounded-lg border border-black/5 bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="profile-list-title">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h3 id="profile-list-title" className="text-lg font-semibold">采集到的作品</h3>
+                <p className="mt-1 text-sm leading-5 text-slate-500">
+                  博主：{profileName || "未命名博主"}，共 {profileWorkTotal || profileItems.length} 条作品
+                  {profileFilteredCount > 0 ? `，已过滤 ${profileFilteredCount} 条非视频` : ""}，待下载视频 {profileItems.length} 条。
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-slate-300 accent-wechat-500"
+                    checked={allProfileItemsSelected}
+                    onChange={toggleAllProfileItems}
+                  />
+                  {allProfileItemsSelected ? "取消全选" : "全选"}
+                </label>
+                <button className="icon-button" title="关闭" aria-label="关闭作品列表" onClick={() => setProfileListOpen(false)}>
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-auto rounded-md border border-black/10 bg-slate-50 p-3">
+              {profileItems.map((item, index) => {
+                const publishOrder = profileItems.length - index;
+                return (
+                <label
+                  key={item.id}
+                  className={`block cursor-pointer rounded-md border p-3 transition ${
+                    selectedProfileItemIds.has(item.id)
+                      ? "border-wechat-200 bg-wechat-50/50 hover:border-wechat-300"
+                      : "border-black/10 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="line-clamp-2 text-sm font-medium leading-5">
+                      <span className="mr-1.5 text-wechat-700">第{publishOrder}条</span>
+                      {item.title}
+                    </p>
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 accent-wechat-500"
+                      checked={selectedProfileItemIds.has(item.id)}
+                      aria-label={`选择第${publishOrder}条作品`}
+                      onChange={() => toggleProfileItemSelection(item.id)}
+                    />
+                  </div>
+                  <p className="mt-1 break-all text-xs leading-5 text-slate-400">{item.sourceUrl}</p>
+                </label>
+                );
+              })}
+            </div>
+            <div className="mt-5 flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-400">已选 {selectedProfileCount} 条，共 {profileItems.length} 条视频</span>
+              <div className="flex gap-3">
+                <button className="btn-secondary" onClick={() => setProfileListOpen(false)}>
+                  关闭
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={!canProfileDownload}
+                  onClick={() => {
+                    setProfileListOpen(false);
+                    void handleProfileDownload();
+                  }}
+                >
+                  <Download size={16} />
+                  下载已选
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {cloudSettingsOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) handleCloseCloudSettings();
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg border border-black/5 bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="cloud-settings-title">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h3 id="cloud-settings-title" className="text-lg font-semibold">云端算力设置</h3>
+                <p className="mt-1 text-sm leading-5 text-slate-500">输入豆包语音 API Key，验证成功后可使用云端识别。</p>
+              </div>
+              {cloudConnection.state === "connected" ? (
+                <CheckCircle2 className="mt-1 text-wechat-600" size={20} />
+              ) : cloudConnection.state === "failed" ? (
+                <XCircle className="mt-1 text-red-500" size={20} />
+              ) : (
+                <Cloud className="mt-1 text-slate-400" size={20} />
+              )}
+            </div>
+            <label className="mb-2 block text-sm font-medium text-slate-700">API Key</label>
+            <input
+              className="w-full rounded-md border border-black/10 bg-[#fafafa] px-3 py-2 text-sm outline-none transition focus:border-wechat-500 focus:bg-white focus:ring-4 focus:ring-wechat-100"
+              type="password"
+              autoComplete="off"
+              aria-describedby="cloud-connection-message"
+              value={cloudApiKey}
+              placeholder={cloudKeySaved ? "API Key 已安全保存，输入新 Key 可替换" : "粘贴火山引擎豆包语音 API Key"}
+              onChange={(event) => {
+                setCloudApiKey(event.target.value);
+                setCloudConnection({ state: "idle", message: "API Key 已更新，请重新验证连接" });
+              }}
+            />
+            <div
+              id="cloud-connection-message"
+              aria-live="polite"
+              className={`mt-3 px-1 text-sm ${
+                cloudConnection.state === "connected"
+                  ? "text-wechat-700"
+                  : cloudConnection.state === "failed"
+                    ? "text-red-600"
+                    : "text-slate-500"
+              }`}
+            >
+              {cloudConnection.message}
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <button
+                className="btn-secondary w-full px-3"
+                disabled={!cloudKeySaved || cloudConnection.state === "checking" || transcribing || copywritingBusy}
+                onClick={handleClearCloudApiKey}
+              >
+                <Trash2 size={16} />
+                清除 Key
+              </button>
+              <button className="btn-secondary w-full" disabled={cloudConnection.state === "checking"} onClick={handleCloseCloudSettings}>
+                取消
+              </button>
+              <button className="btn-secondary w-full" disabled={cloudConnection.state === "checking"} onClick={handleValidateCloudAsr}>
+                {cloudConnection.state === "checking" ? <RefreshCw className="animate-spin" size={16} /> : <ShieldCheck size={16} />}
+                验证连接
+              </button>
+              <button className="btn-primary w-full" disabled={cloudConnection.state !== "connected"} onClick={() => setCloudSettingsOpen(false)}>
+                使用云端算力
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {copywritingDone && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCopywritingDone(undefined);
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg border border-black/5 bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="copywriting-done-title">
+            <div className="mb-4 flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 shrink-0 text-wechat-600" size={22} />
+              <div>
+                <h3 id="copywriting-done-title" className="text-lg font-semibold">文案提取已完成</h3>
+                <p className="mt-1 text-sm leading-5 text-slate-500">{copywritingDone.message}</p>
+              </div>
+            </div>
+            <p className="break-all rounded-md bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-500">{copywritingDone.outputPath}</p>
+            <div className="mt-5 flex justify-end gap-3">
+              <button className="btn-secondary" onClick={() => setCopywritingDone(undefined)}>
+                关闭
+              </button>
+              <button className="btn-primary" onClick={handleOpenCopywritingOutput}>
+                <FileText size={16} />
+                打开 txt 文件
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {notice && (
+        <div className="fixed bottom-5 right-5 z-40 flex max-w-md items-start gap-3 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 shadow-xl" role="status" aria-live="polite">
+          <AlertCircle className="mt-0.5 shrink-0 text-wechat-600" size={17} />
+          <span className="min-w-0 break-words leading-5">{notice}</span>
+          <button className="ml-1 shrink-0 text-slate-400 transition hover:text-slate-700" title="关闭提示" aria-label="关闭提示" onClick={() => setNotice("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProgressBar({ progress, tone = "normal" }: { progress: number; tone?: "normal" | "warning" | "error" }) {
+  const fillColor = tone === "error" ? "bg-red-500" : tone === "warning" ? "bg-amber-500" : "bg-wechat-500";
+  return (
+    <div
+      className="h-2 overflow-hidden rounded-full bg-wechat-100"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(Math.max(0, Math.min(100, progress)))}
+    >
+      <div className={`h-full rounded-full transition-all ${fillColor}`} style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} />
+    </div>
+  );
+}
+
+function ProgressPulse() {
+  return (
+    <div className="mt-3 h-2 overflow-hidden rounded-full bg-wechat-100">
+      <div className="h-full w-full animate-pulse rounded-full bg-wechat-500" />
+    </div>
+  );
+}
+
+function calculateTaskProgress(tasks: DownloadTask[]): number {
+  if (tasks.length === 0) {
+    return 0;
+  }
+  const progress = tasks.reduce((total, task) => {
+    if (task.status === "done" || task.status === "failed") {
+      return total + 1;
+    }
+    if (task.status === "parsing" || task.status === "downloading") {
+      return total + Math.max(0, Math.min(100, task.progress)) / 100;
+    }
+    return total;
+  }, 0);
+  return Math.round((progress / tasks.length) * 100);
+}

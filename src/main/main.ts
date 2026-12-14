@@ -1,0 +1,479 @@
+import fs from "node:fs";
+import path from "node:path";
+import { app, BrowserWindow, Menu, ipcMain, shell } from "electron";
+import { DownloadManager } from "./download-manager.js";
+import { TranscriptionManager } from "./transcription-manager.js";
+import { ensureLibrary, safeFileBase } from "./paths.js";
+import { extractShareUrls } from "./parsers.js";
+import { ACCEPT_LANGUAGE, applyBrowserIdentity, configureDefaultBrowserSession, getChromeUserAgent } from "./browser-env.js";
+import type { CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
+import { clearCloudApiKey, hasSavedCloudApiKey, loadCloudApiKey, saveCloudApiKey } from "./secure-settings.js";
+import { getWeixinAuthStatus, YUANBAO_AUTH_PARTITION, YUANBAO_LOGIN_URL } from "./weixin-sph.js";
+
+let mainWindow: BrowserWindow | undefined;
+let lastProfileWindow: BrowserWindow | undefined;
+let weixinAuthWindow: BrowserWindow | undefined;
+let lastProfileRequestUrl = "";
+let downloadManager: DownloadManager | undefined;
+let transcriptionManager: TranscriptionManager | undefined;
+const blockedProtocols = ["bytedance:", "douyin:", "snssdk1128:", "snssdk2329:", "aweme:", "weixin:"];
+
+const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const APP_TITLE = "短视频采集助手";
+const LEGACY_APP_TITLE = "抖音素材采集助手";
+const COPYWRITING_MEDIA_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".mkv",
+  ".avi",
+  ".flv",
+  ".webm",
+  ".m4v",
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".aac",
+  ".flac",
+  ".ogg",
+  ".opus"
+]);
+
+migrateLegacyUserData();
+
+async function createWindow(): Promise<void> {
+  ensureLibrary();
+
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 914,
+    minWidth: 1280,
+    minHeight: 914,
+    show: false,
+    autoHideMenuBar: true,
+    icon: path.join(app.getAppPath(), "build/icon.ico"),
+    title: APP_TITLE,
+    backgroundColor: "#f5f6f7",
+    webPreferences: {
+      preload: path.join(app.getAppPath(), "dist/main/preload/preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+  });
+  mainWindow.on("closed", () => {
+    mainWindow = undefined;
+    downloadManager = undefined;
+    transcriptionManager = undefined;
+  });
+
+  downloadManager = new DownloadManager(mainWindow);
+  transcriptionManager = new TranscriptionManager(mainWindow);
+
+  if (isDev) {
+    await mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL!);
+    mainWindow.webContents.openDevTools({ mode: "detach" });
+  } else {
+    await mainWindow.loadFile(path.join(app.getAppPath(), "dist/renderer/index.html"));
+  }
+}
+
+app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  configureDefaultBrowserSession();
+  registerProtocolGuards();
+  registerIpc();
+  await createWindow();
+
+  app.on("activate", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      void createWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+function registerIpc(): void {
+  ipcMain.handle(
+    "downloads:startBatch",
+    async (_event, text: string, options: DownloadOptions, outputSubfolder?: string, fileNamePrefixes?: Record<string, string>) => {
+    assertReady();
+      return downloadManager!.startBatch(text, options, outputSubfolder, fileNamePrefixes);
+    }
+  );
+
+  ipcMain.handle("profile:collect", async (_event, profileText: string) => {
+    assertReady();
+    return downloadManager!.collectProfile(profileText, getUsableProfileWindow(profileText));
+  });
+
+  ipcMain.handle("downloads:pause", async () => {
+    assertReady();
+    downloadManager!.pauseDownloads();
+  });
+
+  ipcMain.handle("downloads:resume", async () => {
+    assertReady();
+    downloadManager!.resumeDownloads();
+  });
+
+  ipcMain.handle("library:open", async () => {
+    assertReady();
+    await downloadManager!.openLibrary();
+  });
+
+  ipcMain.handle("file:openText", async (_event, filePath: string) => {
+    if (typeof filePath !== "string" || !path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== ".txt") {
+      throw new Error("只能打开已导出的 txt 文本文件");
+    }
+    if (!fs.existsSync(filePath)) {
+      throw new Error("没有找到这个文本文件，请先完成一次视频转文本");
+    }
+    const message = await shell.openPath(filePath);
+    if (message) {
+      throw new Error(message);
+    }
+  });
+
+  ipcMain.handle("auth:openDouyin", async () => {
+    await openPlatformBrowserWindow("https://www.douyin.com/", `抖音授权 - ${APP_TITLE}`);
+  });
+
+  ipcMain.handle("auth:openWeixin", async () => {
+    if (weixinAuthWindow && !weixinAuthWindow.isDestroyed()) {
+      weixinAuthWindow.focus();
+      return;
+    }
+    const openedWindow = await openPlatformBrowserWindow(
+      YUANBAO_LOGIN_URL,
+      `视频号授权（登录腾讯元宝） - ${APP_TITLE}`,
+      YUANBAO_AUTH_PARTITION
+    );
+    weixinAuthWindow = openedWindow;
+    openedWindow.on("closed", () => {
+      if (weixinAuthWindow === openedWindow) {
+        weixinAuthWindow = undefined;
+      }
+    });
+  });
+
+  ipcMain.handle("auth:getWeixinStatus", async () => getWeixinAuthStatus());
+
+  ipcMain.handle("profile:openPage", async (_event, profileText: string) => {
+    const [profileUrl] = extractShareUrls(profileText || "");
+    if (!profileUrl) {
+      throw new Error("请先粘贴博主主页分享链接");
+    }
+    lastProfileRequestUrl = profileUrl;
+    const openedWindow = await openPlatformBrowserWindow(profileUrl, `博主主页 - ${APP_TITLE}`);
+    lastProfileWindow = openedWindow;
+    openedWindow.on("closed", () => {
+      if (lastProfileWindow === openedWindow) {
+        lastProfileWindow = undefined;
+      }
+    });
+  });
+
+  ipcMain.handle("transcription:startFolder", async (_event, mode?: TranscriptionMode, options?: CloudAsrOptions) => {
+    assertReady();
+    return transcriptionManager!.transcribeVideoFolder(mode, resolveCloudAsrOptions(mode, options));
+  });
+
+  ipcMain.handle("transcription:startFiles", async (_event, mode?: TranscriptionMode, options?: CloudAsrOptions) => {
+    assertReady();
+    return transcriptionManager!.transcribeVideoFiles(mode, resolveCloudAsrOptions(mode, options));
+  });
+
+  ipcMain.handle("transcription:startLibraryFolder", async (_event, subfolderName: string, mode?: TranscriptionMode, options?: CloudAsrOptions) => {
+    assertReady();
+    const library = downloadManager!.getLibraryInfo();
+    const safeSubfolderName = safeFileBase(typeof subfolderName === "string" ? subfolderName : "");
+    const folderPath = path.resolve(library.videos, safeSubfolderName);
+    const videosRoot = path.resolve(library.videos);
+    if (folderPath !== videosRoot && !folderPath.startsWith(videosRoot + path.sep)) {
+      throw new Error("只能转换素材库视频文件夹里的内容");
+    }
+    return transcriptionManager!.transcribeExistingFolder(
+      folderPath,
+      mode || "local",
+      resolveCloudAsrOptions(mode, options),
+      undefined,
+      "视频转文本结果.txt"
+    );
+  });
+
+  ipcMain.handle("transcription:retryFailed", async (_event, outputPath: string, options?: CloudAsrOptions) => {
+    assertReady();
+    return transcriptionManager!.retryFailedCloudTranscriptions(
+      outputPath,
+      resolveCloudAsrOptions("cloud", options)
+    );
+  });
+
+  ipcMain.handle("transcription:getCloudKeyStatus", async () => ({ saved: hasSavedCloudApiKey() }));
+
+  ipcMain.handle("transcription:validateCloud", async (_event, apiKey?: string) => {
+    assertReady();
+    const providedApiKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    const activeApiKey = providedApiKey || loadCloudApiKey();
+    const result = await transcriptionManager!.validateCloudAsr(activeApiKey);
+    if (result.ok && providedApiKey) {
+      saveCloudApiKey(providedApiKey);
+    }
+    return result;
+  });
+
+  ipcMain.handle("transcription:clearCloudKey", async () => {
+    clearCloudApiKey();
+  });
+
+  ipcMain.handle("copywriting:extract", async (_event, text: string, mode?: TranscriptionMode, options?: CopywritingOptions): Promise<CopywritingResult> => {
+    assertReady();
+    const activeMode = mode || "local";
+    const activeOptions = resolveCloudAsrOptions(activeMode, options);
+    const startedAt = Date.now();
+    try {
+      const downloaded = await downloadManager!.downloadVideosForCopywriting(text, (event) => {
+        sendCopywritingEvent(event);
+      });
+
+      if (downloaded.completed === 0) {
+        throw new Error("没有成功下载视频，无法继续提取文案");
+      }
+
+      const transcribed = await transcriptionManager!.transcribeExistingFolder(
+        downloaded.folderPath,
+        activeMode,
+        activeOptions,
+        (event) => {
+          sendCopywritingEvent({
+            phase: event.phase === "failed" ? "failed" : event.phase === "done" ? "done" : "transcribing",
+            progress: Math.min(99, 50 + Math.round(event.progress * 0.5)),
+            message: event.message,
+            currentIndex: event.currentIndex,
+            total: event.total,
+            outputPath: event.outputPath,
+            folderPath: downloaded.folderPath
+          });
+        },
+        "文案提取结果.txt"
+      );
+      if (!activeOptions?.keepSourceVideo) {
+        const removedCount = cleanupCopywritingMedia(downloaded.folderPath, transcribed.outputPath);
+        if (removedCount > 0) {
+          sendCopywritingEvent({
+            phase: "transcribing",
+            progress: 99,
+            message: `已清理原视频和录音文件 ${removedCount} 个`,
+            currentIndex: transcribed.total,
+            total: transcribed.total,
+            outputPath: transcribed.outputPath,
+            folderPath: downloaded.folderPath
+          });
+        }
+      }
+
+      const result: CopywritingResult = {
+        outputPath: transcribed.outputPath,
+        timelineOutputPath: transcribed.timelineOutputPath,
+        folderPath: downloaded.folderPath,
+        total: downloaded.total,
+        completed: transcribed.completed,
+        failed: downloaded.failed + transcribed.failed
+      };
+      sendCopywritingEvent({
+        phase: "done",
+        progress: 100,
+        message: `文案提取完成：成功 ${result.completed} 个，失败 ${result.failed} 个，用时：${formatDuration(Date.now() - startedAt)}`,
+        currentIndex: result.total,
+        total: result.total,
+        outputPath: result.outputPath,
+        folderPath: result.folderPath
+      });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "文案提取失败";
+      sendCopywritingEvent({
+        phase: "failed",
+        progress: 100,
+        message,
+        currentIndex: 0,
+        total: 0
+      });
+      throw error;
+    }
+  });
+}
+
+function cleanupCopywritingMedia(folderPath: string, outputPath: string): number {
+  if (!path.isAbsolute(folderPath) || !fs.existsSync(folderPath)) {
+    return 0;
+  }
+
+  const root = path.resolve(folderPath);
+  const output = path.resolve(outputPath);
+  let removed = 0;
+  const visit = (current: string) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      const resolved = path.resolve(fullPath);
+      if (!resolved.startsWith(root + path.sep) && resolved !== root) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        visit(resolved);
+        continue;
+      }
+      if (!entry.isFile() || resolved === output) {
+        continue;
+      }
+      if (COPYWRITING_MEDIA_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        try {
+          fs.unlinkSync(resolved);
+          removed += 1;
+        } catch {
+          // Keep files that are still in use.
+        }
+      }
+    }
+  };
+  visit(root);
+  return removed;
+}
+
+function resolveCloudAsrOptions<T extends CloudAsrOptions>(mode: TranscriptionMode | undefined, options?: T): T | undefined {
+  if (mode !== "cloud") {
+    return options;
+  }
+  const apiKey = options?.apiKey?.trim() || loadCloudApiKey();
+  return { ...(options || ({} as T)), apiKey };
+}
+
+function migrateLegacyUserData(): void {
+  try {
+    const legacyPath = path.join(app.getPath("appData"), LEGACY_APP_TITLE);
+    const currentPath = app.getPath("userData");
+    if (path.resolve(legacyPath) === path.resolve(currentPath) || !fs.existsSync(legacyPath)) {
+      return;
+    }
+    const currentHasData = fs.existsSync(currentPath) && fs.readdirSync(currentPath).length > 0;
+    if (currentHasData) {
+      return;
+    }
+    fs.mkdirSync(currentPath, { recursive: true });
+    fs.cpSync(legacyPath, currentPath, { recursive: true, force: false, errorOnExist: false });
+  } catch (error) {
+    console.warn("旧版用户数据迁移失败，将使用新的用户数据目录。", error);
+  }
+}
+
+function sendCopywritingEvent(event: CopywritingEvent): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    return;
+  }
+  mainWindow.webContents.send("copywriting:event", event);
+}
+
+function formatDuration(durationMs: number): string {
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}小时${minutes}分${seconds}秒`;
+  }
+  if (minutes > 0) {
+    return `${minutes}分${seconds}秒`;
+  }
+  return `${seconds}秒`;
+}
+
+function registerProtocolGuards(): void {
+  app.on("web-contents-created", (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (shouldBlockNavigation(url)) {
+        return { action: "deny" };
+      }
+      return { action: "allow" };
+    });
+    contents.on("will-navigate", (event, url) => {
+      if (shouldBlockNavigation(url)) {
+        event.preventDefault();
+      }
+    });
+    contents.on("will-frame-navigate" as "will-navigate", (event, url) => {
+      if (shouldBlockNavigation(url)) {
+        event.preventDefault();
+      }
+    });
+    contents.on("will-redirect", (event, url) => {
+      if (shouldBlockNavigation(url)) {
+        event.preventDefault();
+      }
+    });
+  });
+}
+
+function shouldBlockNavigation(url: string): boolean {
+  const normalized = url.toLowerCase();
+  return blockedProtocols.some((protocol) => normalized.startsWith(protocol));
+}
+
+async function openPlatformBrowserWindow(url: string, title: string, partition?: string): Promise<BrowserWindow> {
+  const authWindow = new BrowserWindow({
+    width: 1180,
+    height: 820,
+    title,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      ...(partition ? { partition } : {})
+    }
+  });
+  if (partition) {
+    authWindow.webContents.session.setUserAgent(getChromeUserAgent(), ACCEPT_LANGUAGE);
+  }
+  applyBrowserIdentity(authWindow.webContents);
+  authWindow.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+    if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+      return { action: "deny" };
+    }
+    return { action: "allow" };
+  });
+  authWindow.webContents.on("will-navigate", (event, nextUrl) => {
+    if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+      event.preventDefault();
+    }
+  });
+  await authWindow.loadURL(url, {
+    userAgent: getChromeUserAgent(),
+    extraHeaders: `Accept-Language: ${ACCEPT_LANGUAGE}`
+  });
+  return authWindow;
+}
+
+function getUsableProfileWindow(profileText: string): BrowserWindow | undefined {
+  if (!lastProfileWindow || lastProfileWindow.isDestroyed()) {
+    return undefined;
+  }
+  const [profileUrl] = extractShareUrls(profileText || "");
+  if (!profileUrl || profileUrl !== lastProfileRequestUrl) {
+    return undefined;
+  }
+  return lastProfileWindow;
+}
+
+function assertReady(): void {
+  if (!downloadManager || !transcriptionManager) {
+    throw new Error("应用尚未准备完成");
+  }
+}
