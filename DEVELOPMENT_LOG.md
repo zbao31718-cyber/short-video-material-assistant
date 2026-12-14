@@ -207,3 +207,4 @@
 - 加固 `.gitignore`：排除 `node_modules/`、`dist/`、`release/`、`.agents/`、`.env*`、`*.enc`、`*cookies*.txt` 以及超过 GitHub 单文件 100 MB 限制的 `vendor/` 原生工具与本地模型（保留 `vendor/README.md` 供开发者参考下载）。
 - 新增官方 GNU GPL-3.0 协议文件 `LICENSE`，同步更新 `README.md` 与 `vendor/README.md`。
 - 隐私与安全扫描确认待提交源码/文档零敏感信息、零个人路径、零 Cookie/API Key，先推送至 GitHub 私密仓库（Private）并发布 `v1.0.4` Release（附带 `短视频采集助手-1.0.4-Setup.exe` 安装包），待人工核验后公开。
+- 公开后完善仓库展示：通过 `gh repo edit` 添加 12 个 GitHub Topics 检索标签（`douyin`、`xiaohongshu`、`tiktok`、`wechat-channels`、`video-downloader`、`sensevoice`、`sherpa-onnx`、`speech-to-text`、`asr`、`electron`、`windows`、`desktop-app`），并基于隔离空白会话截取主工作台与云端算力设置两张零隐私界面预览图（`docs/screenshots/workbench.png`、`docs/screenshots/cloud-asr-modal.png`）嵌入 `README.md`。

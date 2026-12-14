@@ -4,7 +4,17 @@
 
 当前源码版本：`1.0.4`｜开源协议：[GNU GPL-3.0](./LICENSE)
 
-> **直接下载使用**：普通用户无需配置开发环境，可直接前往本仓库 **Releases** 页面下载已内置 FFmpeg、yt-dlp 与本地模型的 `短视频采集助手-1.0.4-Setup.exe` 安装包。
+> **直接下载使用**：普通用户无需配置开发环境，可直接前往本仓库 [**Releases 页面**](https://github.com/zbao31718-cyber/short-video-material-assistant/releases/latest) 下载已内置 FFmpeg、yt-dlp 与本地模型的 `短视频采集助手-1.0.4-Setup.exe` 安装包。
+
+## 界面预览
+
+### 主工作台（单视频下载 / 文案提取 / 博主主页批量 / 视频转文本）
+
+![主工作台界面](./docs/screenshots/workbench.png)
+
+### 云端算力与时间轴文案设置
+
+![云端算力设置弹窗](./docs/screenshots/cloud-asr-modal.png)
 
 ## 主要功能
 
