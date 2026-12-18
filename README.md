@@ -2,7 +2,7 @@
 
 短视频采集助手是一款面向内容运营和自媒体人员的桌面工具，支持下载抖音、TikTok、小红书、微信视频号等公开短视频、采集抖音/小红书博主主页视频，并使用本地 SenseVoiceSmall 或豆包云端算力把视频语音批量转换为简体中文 TXT。
 
-当前源码版本：`1.1.0`｜开源协议：[GNU GPL-3.0](./LICENSE)
+当前源码版本：`1.1.1`｜开源协议：[GNU GPL-3.0](./LICENSE)
 
 > **直接下载使用**：普通用户无需配置开发环境，可直接前往本仓库 [**Releases 页面**](https://github.com/zbao31718-cyber/short-video-material-assistant/releases/latest) 下载已内置 FFmpeg、yt-dlp 与本地模型的最新 Windows 安装包。
 
@@ -15,6 +15,10 @@
 ### 云端算力与时间轴文案设置
 
 ![云端算力设置弹窗](./docs/screenshots/cloud-asr-modal.png)
+
+### 桌面智能体一键接入（Codex / Antigravity）
+
+![桌面智能体接入弹窗](./docs/screenshots/agent-setup-modal.png)
 
 ## 主要功能
 
@@ -35,7 +39,7 @@
 
 | 平台/能力 | 当前状态 |
 | --- | --- |
-| Windows 10/11 x64 免安装版 / 安装包 | 当前主要测试与交付平台（当前版本 `1.1.0`，安装包内置应用图标与 MCP 服务） |
+| Windows 10/11 x64 免安装版 / 安装包 | 当前主要测试与交付平台（当前版本 `1.1.1`，安装包内置应用图标、MCP 服务与智能体一键接入弹窗） |
 | Mac ARM64 | 打包目标已配置，但当前仓库缺少 Mac 原生工具，尚未在本项目副本验证 |
 | 抖音主页采集 | 需要在软件授权窗口登录抖音 |
 | 小红书主页采集 | 依赖当前公开网页结构和登录状态 |
@@ -150,14 +154,23 @@ npm.cmd run dist:win
 输出约定：
 
 ```text
-release/短视频采集助手-1.1.0-Setup.exe
+release/短视频采集助手-1.1.1-Setup.exe
 ```
 
-## 桌面智能体接入（Codex / MCP）
+## 桌面智能体接入（Codex / Antigravity / MCP）
 
-从 `1.1.0` 起，软件内置了仅限本机 `127.0.0.1` 访问的随机口令桥接服务与零依赖标准 **MCP Server**（安装后位于软件目录 `resources/mcp/server.cjs`，源码仓库位于 `mcp/server.cjs`），可直接接入 **OpenAI Codex** 及其他支持 MCP 的桌面智能体。
+从 `1.1.0` 起内置标准 **MCP Server**，从 `1.1.1` 起在软件顶部栏新增 **「智能体接入」一键配置弹窗**：
 
-### 1. 在 Codex 中配置 MCP（`~/.codex/config.toml`）
+- **零门槛自动适配不同电脑**：自动探测本机软件真实安装路径（不限 C/D 盘或免安装版目录）、自动探测 Node.js 路径；**即使电脑没有安装 Node.js，也会自动切换为内置免 Node 模式（`ELECTRON_RUN_AS_NODE=1`）运行 MCP**。
+- **支持自定义路径与无损写入**：自动识别 `CODEX_HOME` / `~/.codex/config.toml` 与 `~/.gemini/config/mcp_config.json`，支持点击「选择其他路径」指定自定义配置文件；写入前自动保留原有其他 MCP 配置并生成 `.bak` 备份，且支持一键复制配置片段给 Cursor / Claude Desktop 等其他客户端。
+
+### 推荐方式：软件内一键接入（无需命令行）
+
+1. 打开「短视频采集助手」，点击右上角 **「智能体接入」**。
+2. 选择 **Codex** 或 **Antigravity**，核对目标配置文件路径（如需自定义可点「选择其他路径」）。
+3. 保持勾选「同步写入智能体使用说明（SKILL.md）」，点击 **「一键写入配置」**，重启对应智能体即可直接在对话中发链接调用。
+
+### 手动配置参考（Codex `~/.codex/config.toml`）
 
 安装版默认配置（若修改过安装目录或使用免安装版，将路径替换为实际位置）：
 

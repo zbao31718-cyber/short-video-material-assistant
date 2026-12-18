@@ -6,11 +6,11 @@
 
 ## 1. 当前进度
 
-- 当前版本：`1.1.0`
+- 当前版本：`1.1.1`
 - 当前产品名：短视频采集助手
 - 主平台：Windows 10/11 x64
-- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.1.0` 免安装版，已内置绿色图标与 `resources/mcp/server.cjs`）
-- 当前安装包：`release/短视频采集助手-1.1.0-Setup.exe`（2026-12-18 已干净打包并删除旧版 `1.0.4` 安装包）
+- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.1.1` 免安装版，已内置绿色图标、MCP 服务与智能体一键接入弹窗）
+- 当前安装包：`release/短视频采集助手-1.1.1-Setup.exe`（2026-12-18 已干净打包并删除旧版 `1.1.0` 安装包）
 - 类型检查：2026-12-14 执行 `npm.cmd run lint` 通过；`npm.cmd run dir:win` 与 `npm.cmd run dist:win` 均已干净完成
 - 人工验证：2026-12-14 用户已实测微信视频号下载功能可用；其余平台回归与安装包安装/卸载验证按 `TODO.md` 清单跟进
 
@@ -223,3 +223,8 @@
 - **验证结果**：
   - `npm.cmd run lint` 与 `npm.cmd run dir:win` 通过；核查 `release/win-unpacked/短视频采集助手.exe` 版本信息为 `1.1.0`、内嵌绿色图标保留、`resources/mcp/server.cjs` 与 `resources/mcp/skill/SKILL.md` 已打入。
   - 实测端到端 MCP stdio 协议：`initialize`、`tools/list`（5 个工具）、`tools/call(get_assistant_status)` 自动静默拉起 `1.1.0` 后台模式并复用已有微信视频号授权（`weixinAuthLoggedIn: true`）；无 Token / 错误 Token 返回 `401`、带 `Origin` 跨站头返回 `403`；`/api/shutdown` 正常退出并清除运行态端口与口令。
+- **v1.1.1 桌面智能体一键接入弹窗与免 Node 兜底**：
+  - 升级 `package.json`、`package-lock.json` 与 `mcp/server.cjs` 版本号至 `1.1.1`；修复 `mcp/server.cjs` 在免 Node 模式（`ELECTRON_RUN_AS_NODE=1`）下拉起 `短视频采集助手.exe --background` 时清除该环境变量，确保后台拉起正常运行。
+  - 新增 `src/main/agent-setup.ts`：动态探测本机软件安装路径、Node.js 路径（未安装 Node.js 时自动切换为内置免 Node 模式）、`CODEX_HOME`/`~/.codex/config.toml` 与 `~/.gemini/config/mcp_config.json`；实现 TOML/JSON 无损合并写入（保留其他 MCP 配置并自动生成 `.bak` 备份）、支持自定义路径选择、同步写入 `SKILL.md` 及配置复制。
+  - 更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`、`src/renderer/App.tsx`：新增 `agent:getIntegrationInfo` / `agent:pickConfigPath` / `agent:applyIntegration` IPC 与顶部栏「智能体接入」模态弹窗。
+  - 同步更新 `UI_DESIGN.md`、`README.md`、`docs/screenshots/agent-setup-modal.png` 等文档与截图；通过 TOML/JSON 无损合并单元测试、免 Node 模式端到端 MCP 测试、`npm.cmd run lint` 与 `npm.cmd run dist:win`。

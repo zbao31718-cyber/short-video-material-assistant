@@ -6,10 +6,11 @@ import { TranscriptionManager } from "./transcription-manager.js";
 import { ensureLibrary, safeFileBase } from "./paths.js";
 import { extractShareUrls } from "./parsers.js";
 import { ACCEPT_LANGUAGE, applyBrowserIdentity, configureDefaultBrowserSession, getChromeUserAgent } from "./browser-env.js";
-import type { CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
+import type { AgentTarget, CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
 import { clearCloudApiKey, hasSavedCloudApiKey, loadCloudApiKey, saveCloudApiKey } from "./secure-settings.js";
 import { getWeixinAuthStatus, YUANBAO_AUTH_PARTITION, YUANBAO_LOGIN_URL } from "./weixin-sph.js";
 import { AgentBridgeServer } from "./agent-bridge.js";
+import { applyAgentIntegration, getAgentIntegrationInfo, pickAgentConfigPath } from "./agent-setup.js";
 
 let mainWindow: BrowserWindow | undefined;
 let lastProfileWindow: BrowserWindow | undefined;
@@ -279,6 +280,30 @@ function registerIpc(): void {
   ipcMain.handle("copywriting:extract", async (_event, text: string, mode?: TranscriptionMode, options?: CopywritingOptions): Promise<CopywritingResult> => {
     return runCopywritingExtraction(text, mode, options);
   });
+
+  ipcMain.handle("agent:getIntegrationInfo", async (_event, customPaths?: Partial<Record<AgentTarget, string>>) => {
+    return getAgentIntegrationInfo(customPaths);
+  });
+
+  ipcMain.handle("agent:pickConfigPath", async (_event, target: AgentTarget, currentPath?: string) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new Error("应用窗口尚未准备完成");
+    }
+    if (target !== "codex" && target !== "antigravity") {
+      throw new Error("不支持的智能体类型");
+    }
+    return pickAgentConfigPath(mainWindow, target, currentPath);
+  });
+
+  ipcMain.handle(
+    "agent:applyIntegration",
+    async (_event, target: AgentTarget, customConfigPath?: string, installSkill?: boolean) => {
+      if (target !== "codex" && target !== "antigravity") {
+        throw new Error("不支持的智能体类型");
+      }
+      return applyAgentIntegration(target, customConfigPath, installSkill !== false);
+    }
+  );
 }
 
 async function openDouyinAuthWindow(): Promise<void> {

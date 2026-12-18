@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const SERVER_NAME = "short-video-material-assistant";
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.1.1";
 const APP_DATA_FOLDER = "短视频采集助手";
 const BRIDGE_INFO_FILE = "agent-bridge.json";
 const STARTUP_WAIT_MS = 25_000;
@@ -410,10 +410,14 @@ async function ensureBridgeReady() {
     );
   }
 
+  const childEnv = { ...process.env };
+  delete childEnv.ELECTRON_RUN_AS_NODE;
+
   const child = spawn(exePath, ["--background"], {
     detached: true,
     stdio: "ignore",
-    windowsHide: true
+    windowsHide: true,
+    env: childEnv
   });
   child.unref();
 

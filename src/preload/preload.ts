@@ -1,5 +1,8 @@
 ﻿import { contextBridge, ipcRenderer } from "electron";
 import type {
+  AgentIntegrationApplyResult,
+  AgentIntegrationInfo,
+  AgentTarget,
   AppApi,
   CloudAsrOptions,
   CopywritingEvent,
@@ -42,6 +45,12 @@ const api: AppApi = {
   clearCloudAsrKey: () => ipcRenderer.invoke("transcription:clearCloudKey"),
   extractCopywriting: (text: string, mode?: TranscriptionMode, options?: CopywritingOptions) =>
     ipcRenderer.invoke("copywriting:extract", text, mode, options) as Promise<CopywritingResult>,
+  getAgentIntegrationInfo: (customPaths?: Partial<Record<AgentTarget, string>>) =>
+    ipcRenderer.invoke("agent:getIntegrationInfo", customPaths) as Promise<AgentIntegrationInfo>,
+  pickAgentConfigPath: (target: AgentTarget, currentPath?: string) =>
+    ipcRenderer.invoke("agent:pickConfigPath", target, currentPath) as Promise<string | undefined>,
+  applyAgentIntegration: (target: AgentTarget, customConfigPath?: string, installSkill?: boolean) =>
+    ipcRenderer.invoke("agent:applyIntegration", target, customConfigPath, installSkill) as Promise<AgentIntegrationApplyResult>,
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => {
     const listener = (_: Electron.IpcRendererEvent, event: DownloadEvent) => callback(event);
     ipcRenderer.on("downloads:event", listener);

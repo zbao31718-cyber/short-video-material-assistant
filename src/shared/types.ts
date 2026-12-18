@@ -25,6 +25,38 @@ export interface WeixinAuthStatus {
   loggedIn: boolean;
 }
 
+export type AgentTarget = "codex" | "antigravity";
+export type AgentRuntimeMode = "node" | "bundled-electron";
+
+export interface AgentTargetInfo {
+  target: AgentTarget;
+  label: string;
+  configPath: string;
+  configExists: boolean;
+  configured: boolean;
+  skillPath: string;
+  skillInstalled: boolean;
+  snippet: string;
+}
+
+export interface AgentIntegrationInfo {
+  runtimeMode: AgentRuntimeMode;
+  runtimeCommand: string;
+  mcpServerPath: string;
+  executablePath?: string;
+  targets: Record<AgentTarget, AgentTargetInfo>;
+}
+
+export interface AgentIntegrationApplyResult {
+  ok: boolean;
+  target: AgentTarget;
+  configPath: string;
+  backupPath?: string;
+  skillPath?: string;
+  skillInstalled: boolean;
+  message: string;
+}
+
 export interface ParsedShare {
   id: string;
   platform: Platform;
@@ -157,6 +189,13 @@ export interface AppApi {
   validateCloudAsr: (apiKey?: string) => Promise<CloudAsrValidationResult>;
   clearCloudAsrKey: () => Promise<void>;
   extractCopywriting: (text: string, mode?: TranscriptionMode, options?: CopywritingOptions) => Promise<CopywritingResult>;
+  getAgentIntegrationInfo: (customPaths?: Partial<Record<AgentTarget, string>>) => Promise<AgentIntegrationInfo>;
+  pickAgentConfigPath: (target: AgentTarget, currentPath?: string) => Promise<string | undefined>;
+  applyAgentIntegration: (
+    target: AgentTarget,
+    customConfigPath?: string,
+    installSkill?: boolean
+  ) => Promise<AgentIntegrationApplyResult>;
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => () => void;
   onProfileCollectEvent: (callback: (event: ProfileCollectEvent) => void) => () => void;
   onTranscriptionEvent: (callback: (event: TranscriptionEvent) => void) => () => void;

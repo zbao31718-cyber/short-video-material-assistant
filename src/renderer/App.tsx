@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Cloud,
+  Copy,
   Download,
   FileText,
   FileVideo2,
@@ -10,6 +11,7 @@ import {
   KeyRound,
   PauseCircle,
   PlayCircle,
+  Plug,
   RefreshCw,
   Search,
   Settings2,
@@ -20,6 +22,8 @@ import {
   XCircle
 } from "lucide-react";
 import type {
+  AgentIntegrationInfo,
+  AgentTarget,
   CopywritingEvent,
   DownloadOptions,
   DownloadTask,
@@ -95,6 +99,17 @@ export default function App() {
   const [weixinAuthLoggedIn, setWeixinAuthLoggedIn] = useState(false);
   const [weixinAuthOpening, setWeixinAuthOpening] = useState(false);
   const weixinAuthLoggedInRef = useRef(false);
+  const [agentSetupOpen, setAgentSetupOpen] = useState(false);
+  const [agentTarget, setAgentTarget] = useState<AgentTarget>("codex");
+  const [agentInfo, setAgentInfo] = useState<AgentIntegrationInfo | undefined>();
+  const [agentCustomPaths, setAgentCustomPaths] = useState<Partial<Record<AgentTarget, string>>>({});
+  const [agentInstallSkill, setAgentInstallSkill] = useState(true);
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [agentApplying, setAgentApplying] = useState(false);
+  const [agentFeedback, setAgentFeedback] = useState<{ tone: "idle" | "success" | "error"; message: string }>({
+    tone: "idle",
+    message: ""
+  });
 
   const allTasks = Object.values(tasks);
   const batchTasks = batchTaskIds.map((id) => tasks[id]).filter(Boolean);
@@ -177,7 +192,9 @@ export default function App() {
       if (event.key !== "Escape") {
         return;
       }
-      if (cloudSettingsOpen) {
+      if (agentSetupOpen) {
+        setAgentSetupOpen(false);
+      } else if (cloudSettingsOpen) {
         handleCloseCloudSettings();
       } else if (copywritingDone) {
         setCopywritingDone(undefined);
@@ -187,7 +204,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [cloudSettingsOpen, copywritingDone, profileListOpen, cloudApiKey, cloudKeySaved, cloudConnection.state]);
+  }, [agentSetupOpen, cloudSettingsOpen, copywritingDone, profileListOpen, cloudApiKey, cloudKeySaved, cloudConnection.state]);
 
   useEffect(() => {
     let cancelled = false;
@@ -483,6 +500,77 @@ export default function App() {
       await window.shortVideoAssistant.openLibrary();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "打开素材库失败");
+    }
+  }
+
+  async function refreshAgentIntegration(customPaths?: Partial<Record<AgentTarget, string>>) {
+    setAgentLoading(true);
+    try {
+      const info = await window.shortVideoAssistant.getAgentIntegrationInfo(customPaths ?? agentCustomPaths);
+      setAgentInfo(info);
+    } catch (error) {
+      setAgentFeedback({
+        tone: "error",
+        message: error instanceof Error ? error.message : "探测智能体配置路径失败"
+      });
+    } finally {
+      setAgentLoading(false);
+    }
+  }
+
+  async function handleOpenAgentSetup() {
+    setAgentSetupOpen(true);
+    setAgentFeedback({ tone: "idle", message: "" });
+    await refreshAgentIntegration(agentCustomPaths);
+  }
+
+  async function handlePickAgentConfigPath() {
+    const currentPath = agentCustomPaths[agentTarget] || agentInfo?.targets[agentTarget]?.configPath;
+    try {
+      const picked = await window.shortVideoAssistant.pickAgentConfigPath(agentTarget, currentPath);
+      if (!picked) {
+        return;
+      }
+      const nextPaths = { ...agentCustomPaths, [agentTarget]: picked };
+      setAgentCustomPaths(nextPaths);
+      setAgentFeedback({ tone: "idle", message: "" });
+      await refreshAgentIntegration(nextPaths);
+    } catch (error) {
+      setAgentFeedback({
+        tone: "error",
+        message: error instanceof Error ? error.message : "选择配置文件路径失败"
+      });
+    }
+  }
+
+  async function handleApplyAgentIntegration() {
+    const customPath = agentCustomPaths[agentTarget] || agentInfo?.targets[agentTarget]?.configPath;
+    setAgentApplying(true);
+    setAgentFeedback({ tone: "idle", message: "" });
+    try {
+      const result = await window.shortVideoAssistant.applyAgentIntegration(agentTarget, customPath, agentInstallSkill);
+      await refreshAgentIntegration(agentCustomPaths);
+      setAgentFeedback({ tone: "success", message: result.message });
+      setNotice(result.message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "写入智能体配置失败";
+      setAgentFeedback({ tone: "error", message });
+    } finally {
+      setAgentApplying(false);
+    }
+  }
+
+  async function handleCopyAgentSnippet() {
+    const snippet = agentInfo?.targets[agentTarget]?.snippet;
+    if (!snippet) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(snippet);
+      const label = agentTarget === "codex" ? "Codex" : "Antigravity";
+      setAgentFeedback({ tone: "success", message: `已复制 ${label} 配置代码，可直接粘贴到你的智能体配置文件中。` });
+    } catch {
+      setAgentFeedback({ tone: "error", message: "复制失败，请手动选中下方代码复制。" });
     }
   }
 
@@ -823,13 +911,13 @@ export default function App() {
               <p className="text-sm text-slate-500">短视频素材采集与转文字工具</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <button className="btn-secondary" onClick={handleOpenDouyinAuth}>
+          <div className="flex items-center gap-2.5">
+            <button className="btn-secondary px-4" onClick={handleOpenDouyinAuth}>
               <KeyRound size={16} />
               抖音授权
             </button>
             <button
-              className="btn-secondary"
+              className="btn-secondary px-4"
               disabled={weixinAuthOpening}
               onClick={handleOpenWeixinAuth}
               title={
@@ -842,7 +930,11 @@ export default function App() {
               <span>视频号授权</span>
               {weixinAuthLoggedIn && <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="已授权" />}
             </button>
-            <button className="btn-secondary" onClick={handleOpenLibrary}>
+            <button className="btn-secondary px-4" onClick={handleOpenAgentSetup}>
+              <Plug size={16} />
+              智能体接入
+            </button>
+            <button className="btn-secondary px-4" onClick={handleOpenLibrary}>
               <FolderOpen size={16} />
               打开素材库
             </button>
@@ -1279,6 +1371,174 @@ export default function App() {
           </div>
         </div>
       )}
+      {agentSetupOpen && (() => {
+        const activeTargetInfo = agentInfo?.targets[agentTarget];
+        return (
+          <div
+            className="modal-backdrop"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !agentApplying) {
+                setAgentSetupOpen(false);
+              }
+            }}
+          >
+            <div
+              className="w-full max-w-xl rounded-lg border border-black/5 bg-white p-5 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="agent-setup-title"
+            >
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div>
+                  <h3 id="agent-setup-title" className="text-lg font-semibold">桌面智能体接入（MCP）</h3>
+                  <p className="mt-1 text-sm leading-5 text-slate-500">
+                    自动识别本机安装路径，支持无损写入配置（保留原有其他 MCP 并生成 .bak 备份），写入后重启智能体即可直接发链接调用。
+                  </p>
+                </div>
+                <button
+                  className="icon-button shrink-0"
+                  aria-label="关闭窗口"
+                  disabled={agentApplying}
+                  onClick={() => setAgentSetupOpen(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="mb-4 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
+                <button
+                  type="button"
+                  className={`rounded px-3 py-2 text-sm font-medium transition ${
+                    agentTarget === "codex"
+                      ? "bg-white text-wechat-700 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  onClick={() => {
+                    setAgentTarget("codex");
+                    setAgentFeedback({ tone: "idle", message: "" });
+                  }}
+                >
+                  Codex
+                </button>
+                <button
+                  type="button"
+                  className={`rounded px-3 py-2 text-sm font-medium transition ${
+                    agentTarget === "antigravity"
+                      ? "bg-white text-wechat-700 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  onClick={() => {
+                    setAgentTarget("antigravity");
+                    setAgentFeedback({ tone: "idle", message: "" });
+                  }}
+                >
+                  Antigravity
+                </button>
+              </div>
+
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  {activeTargetInfo?.configured ? (
+                    <>
+                      <CheckCircle2 size={14} className="text-wechat-600" />
+                      <span className="text-wechat-700">当前配置已接入</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle size={14} className="text-slate-400" />
+                      <span>尚未写入配置</span>
+                    </>
+                  )}
+                </span>
+                <span className="text-slate-500">
+                  运行内核：
+                  {agentInfo?.runtimeMode === "bundled-electron" ? "内置免 Node 模式" : "本机 Node.js"}
+                </span>
+              </div>
+
+              <div className="mb-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700">
+                    目标配置文件（如放在自定义位置可手动修改）
+                  </label>
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-wechat-600 transition hover:text-wechat-700 disabled:text-slate-300"
+                    disabled={agentLoading || agentApplying}
+                    onClick={handlePickAgentConfigPath}
+                  >
+                    选择其他路径
+                  </button>
+                </div>
+                <div className="break-all rounded-md border border-black/10 bg-[#fafafa] px-3 py-2 font-mono text-xs leading-5 text-slate-700">
+                  {agentLoading ? "正在探测本机路径..." : activeTargetInfo?.configPath || "-"}
+                </div>
+              </div>
+
+              <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
+                  checked={agentInstallSkill}
+                  disabled={agentApplying}
+                  onChange={(event) => setAgentInstallSkill(event.target.checked)}
+                />
+                <span className="min-w-0 leading-5">
+                  <span className="font-medium text-slate-700">同步写入智能体使用说明（SKILL.md）</span>
+                  <span className="mt-0.5 block break-all text-slate-500">
+                    将额外写入：{activeTargetInfo?.skillPath || "-"}
+                  </span>
+                </span>
+              </label>
+
+              <div className="mb-3">
+                <div className="mb-1 text-xs font-medium text-slate-700">
+                  将写入的本机配置片段（其他工具如 Cursor / Claude Desktop 也可复制参考）
+                </div>
+                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md border border-black/10 bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100">
+                  {activeTargetInfo?.snippet || ""}
+                </pre>
+              </div>
+
+              {agentFeedback.message && (
+                <div
+                  aria-live="polite"
+                  className={`mb-4 rounded-md px-3 py-2 text-xs leading-5 ${
+                    agentFeedback.tone === "success"
+                      ? "bg-wechat-50 text-wechat-700"
+                      : agentFeedback.tone === "error"
+                        ? "bg-red-50 text-red-600"
+                        : "bg-slate-50 text-slate-600"
+                  }`}
+                >
+                  {agentFeedback.message}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={agentLoading || agentApplying || !activeTargetInfo?.snippet}
+                  onClick={handleCopyAgentSnippet}
+                >
+                  <Copy size={15} />
+                  复制配置
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={agentLoading || agentApplying || !activeTargetInfo}
+                  onClick={handleApplyAgentIntegration}
+                >
+                  {agentApplying ? <RefreshCw className="animate-spin" size={16} /> : <Plug size={16} />}
+                  {activeTargetInfo?.configured ? "更新配置" : "一键写入配置"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {cloudSettingsOpen && (
         <div
           className="modal-backdrop"
