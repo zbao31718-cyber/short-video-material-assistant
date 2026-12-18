@@ -76,6 +76,53 @@ export class DownloadManager {
     return tasks;
   }
 
+  async downloadBatchAndWait(
+    text: string,
+    options: DownloadOptions = { video: true, cover: false, music: false },
+    outputSubfolder?: string,
+    fileNamePrefixes?: Record<string, string>
+  ): Promise<{ total: number; completed: number; failed: number; outputDir: string; tasks: DownloadTask[] }> {
+    const urls = extractShareUrls(text);
+    if (urls.length === 0) {
+      throw new Error("没有识别到短视频分享链接，请提供完整分享文案或 http/https 链接");
+    }
+
+    const cleanSubfolder = outputSubfolder?.trim() ? safeFileBase(outputSubfolder.trim()) : undefined;
+    const outputDir = cleanSubfolder ? path.join(this.getLibraryInfo().videos, cleanSubfolder) : this.getLibraryInfo().videos;
+    const tasks = urls.map((url) => this.createQueuedTask(url));
+
+    await Promise.all(
+      urls.map(
+        (sourceUrl, index) =>
+          new Promise<void>((resolve) => {
+            const task = tasks[index];
+            const fileNamePrefix = fileNamePrefixes?.[sourceUrl];
+            this.enqueueDownload(task, async (signal) => {
+              try {
+                await this.parseAndDownload(sourceUrl, task, options, cleanSubfolder, signal, fileNamePrefix);
+              } catch (error) {
+                task.status = "failed";
+                task.message = isAbortError(error) ? "已停止" : error instanceof Error ? error.message : "下载失败";
+                this.emit(task);
+              } finally {
+                resolve();
+              }
+            });
+          })
+      )
+    );
+
+    const completed = tasks.filter((task) => task.status === "done").length;
+    const failed = tasks.length - completed;
+    return {
+      total: tasks.length,
+      completed,
+      failed,
+      outputDir,
+      tasks: tasks.map((task) => ({ ...task, files: { ...task.files } }))
+    };
+  }
+
   async downloadVideosForCopywriting(
     text: string,
     onProgress?: (event: CopywritingEvent) => void

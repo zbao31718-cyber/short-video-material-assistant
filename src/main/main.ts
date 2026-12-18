@@ -9,6 +9,7 @@ import { ACCEPT_LANGUAGE, applyBrowserIdentity, configureDefaultBrowserSession, 
 import type { CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
 import { clearCloudApiKey, hasSavedCloudApiKey, loadCloudApiKey, saveCloudApiKey } from "./secure-settings.js";
 import { getWeixinAuthStatus, YUANBAO_AUTH_PARTITION, YUANBAO_LOGIN_URL } from "./weixin-sph.js";
+import { AgentBridgeServer } from "./agent-bridge.js";
 
 let mainWindow: BrowserWindow | undefined;
 let lastProfileWindow: BrowserWindow | undefined;
@@ -16,6 +17,8 @@ let weixinAuthWindow: BrowserWindow | undefined;
 let lastProfileRequestUrl = "";
 let downloadManager: DownloadManager | undefined;
 let transcriptionManager: TranscriptionManager | undefined;
+let agentBridge: AgentBridgeServer | undefined;
+let backgroundMode = process.argv.includes("--background");
 const blockedProtocols = ["bytedance:", "douyin:", "snssdk1128:", "snssdk2329:", "aweme:", "weixin:"];
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -40,6 +43,28 @@ const COPYWRITING_MEDIA_EXTENSIONS = new Set([
 
 migrateLegacyUserData();
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv) => {
+    if (argv.includes("--background")) {
+      return;
+    }
+    backgroundMode = false;
+    agentBridge?.onForegroundRestored();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      void createWindow();
+      return;
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 async function createWindow(): Promise<void> {
   ensureLibrary();
 
@@ -62,7 +87,9 @@ async function createWindow(): Promise<void> {
   });
 
   mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
+    if (!backgroundMode) {
+      mainWindow?.show();
+    }
   });
   mainWindow.on("closed", () => {
     mainWindow = undefined;
@@ -81,18 +108,46 @@ async function createWindow(): Promise<void> {
   }
 }
 
-app.whenReady().then(async () => {
-  Menu.setApplicationMenu(null);
-  configureDefaultBrowserSession();
-  registerProtocolGuards();
-  registerIpc();
-  await createWindow();
+if (gotSingleInstanceLock) {
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null);
+    configureDefaultBrowserSession();
+    registerProtocolGuards();
+    registerIpc();
+    await createWindow();
+    agentBridge = new AgentBridgeServer({
+      getDownloadManager: () => {
+        assertReady();
+        return downloadManager!;
+      },
+      getTranscriptionManager: () => {
+        assertReady();
+        return transcriptionManager!;
+      },
+      resolveCloudOptions: resolveCloudAsrOptions,
+      extractCopywriting: runCopywritingExtraction,
+      openAuthWindow: (platform) => (platform === "weixin" ? openWeixinAuthWindow() : openDouyinAuthWindow()),
+      isBackgroundMode: () => backgroundMode,
+      requestQuit: () => app.quit()
+    });
+    await agentBridge.start().catch((error) => {
+      console.warn("本机智能体桥接服务启动失败，界面功能不受影响。", error);
+    });
 
-  app.on("activate", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      void createWindow();
-    }
+    app.on("activate", () => {
+      backgroundMode = false;
+      agentBridge?.onForegroundRestored();
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        void createWindow();
+      } else {
+        mainWindow.show();
+      }
+    });
   });
+}
+
+app.on("before-quit", () => {
+  agentBridge?.stop();
 });
 
 app.on("window-all-closed", () => {
@@ -144,25 +199,11 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("auth:openDouyin", async () => {
-    await openPlatformBrowserWindow("https://www.douyin.com/", `抖音授权 - ${APP_TITLE}`);
+    await openDouyinAuthWindow();
   });
 
   ipcMain.handle("auth:openWeixin", async () => {
-    if (weixinAuthWindow && !weixinAuthWindow.isDestroyed()) {
-      weixinAuthWindow.focus();
-      return;
-    }
-    const openedWindow = await openPlatformBrowserWindow(
-      YUANBAO_LOGIN_URL,
-      `视频号授权（登录腾讯元宝） - ${APP_TITLE}`,
-      YUANBAO_AUTH_PARTITION
-    );
-    weixinAuthWindow = openedWindow;
-    openedWindow.on("closed", () => {
-      if (weixinAuthWindow === openedWindow) {
-        weixinAuthWindow = undefined;
-      }
-    });
+    await openWeixinAuthWindow();
   });
 
   ipcMain.handle("auth:getWeixinStatus", async () => getWeixinAuthStatus());
@@ -236,81 +277,112 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("copywriting:extract", async (_event, text: string, mode?: TranscriptionMode, options?: CopywritingOptions): Promise<CopywritingResult> => {
-    assertReady();
-    const activeMode = mode || "local";
-    const activeOptions = resolveCloudAsrOptions(activeMode, options);
-    const startedAt = Date.now();
-    try {
-      const downloaded = await downloadManager!.downloadVideosForCopywriting(text, (event) => {
-        sendCopywritingEvent(event);
-      });
+    return runCopywritingExtraction(text, mode, options);
+  });
+}
 
-      if (downloaded.completed === 0) {
-        throw new Error("没有成功下载视频，无法继续提取文案");
-      }
+async function openDouyinAuthWindow(): Promise<void> {
+  await openPlatformBrowserWindow("https://www.douyin.com/", `抖音授权 - ${APP_TITLE}`);
+}
 
-      const transcribed = await transcriptionManager!.transcribeExistingFolder(
-        downloaded.folderPath,
-        activeMode,
-        activeOptions,
-        (event) => {
-          sendCopywritingEvent({
-            phase: event.phase === "failed" ? "failed" : event.phase === "done" ? "done" : "transcribing",
-            progress: Math.min(99, 50 + Math.round(event.progress * 0.5)),
-            message: event.message,
-            currentIndex: event.currentIndex,
-            total: event.total,
-            outputPath: event.outputPath,
-            folderPath: downloaded.folderPath
-          });
-        },
-        "文案提取结果.txt"
-      );
-      if (!activeOptions?.keepSourceVideo) {
-        const removedCount = cleanupCopywritingMedia(downloaded.folderPath, transcribed.outputPath);
-        if (removedCount > 0) {
-          sendCopywritingEvent({
-            phase: "transcribing",
-            progress: 99,
-            message: `已清理原视频和录音文件 ${removedCount} 个`,
-            currentIndex: transcribed.total,
-            total: transcribed.total,
-            outputPath: transcribed.outputPath,
-            folderPath: downloaded.folderPath
-          });
-        }
-      }
-
-      const result: CopywritingResult = {
-        outputPath: transcribed.outputPath,
-        timelineOutputPath: transcribed.timelineOutputPath,
-        folderPath: downloaded.folderPath,
-        total: downloaded.total,
-        completed: transcribed.completed,
-        failed: downloaded.failed + transcribed.failed
-      };
-      sendCopywritingEvent({
-        phase: "done",
-        progress: 100,
-        message: `文案提取完成：成功 ${result.completed} 个，失败 ${result.failed} 个，用时：${formatDuration(Date.now() - startedAt)}`,
-        currentIndex: result.total,
-        total: result.total,
-        outputPath: result.outputPath,
-        folderPath: result.folderPath
-      });
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "文案提取失败";
-      sendCopywritingEvent({
-        phase: "failed",
-        progress: 100,
-        message,
-        currentIndex: 0,
-        total: 0
-      });
-      throw error;
+async function openWeixinAuthWindow(): Promise<void> {
+  if (weixinAuthWindow && !weixinAuthWindow.isDestroyed()) {
+    weixinAuthWindow.show();
+    weixinAuthWindow.focus();
+    return;
+  }
+  const openedWindow = await openPlatformBrowserWindow(
+    YUANBAO_LOGIN_URL,
+    `视频号授权（登录腾讯元宝） - ${APP_TITLE}`,
+    YUANBAO_AUTH_PARTITION
+  );
+  weixinAuthWindow = openedWindow;
+  openedWindow.on("closed", () => {
+    if (weixinAuthWindow === openedWindow) {
+      weixinAuthWindow = undefined;
     }
   });
+}
+
+async function runCopywritingExtraction(
+  text: string,
+  mode?: TranscriptionMode,
+  options?: CopywritingOptions
+): Promise<CopywritingResult> {
+  assertReady();
+  const activeMode = mode || "local";
+  const activeOptions = resolveCloudAsrOptions(activeMode, options);
+  const startedAt = Date.now();
+  try {
+    const downloaded = await downloadManager!.downloadVideosForCopywriting(text, (event) => {
+      sendCopywritingEvent(event);
+    });
+
+    if (downloaded.completed === 0) {
+      throw new Error("没有成功下载视频，无法继续提取文案");
+    }
+
+    const transcribed = await transcriptionManager!.transcribeExistingFolder(
+      downloaded.folderPath,
+      activeMode,
+      activeOptions,
+      (event) => {
+        sendCopywritingEvent({
+          phase: event.phase === "failed" ? "failed" : event.phase === "done" ? "done" : "transcribing",
+          progress: Math.min(99, 50 + Math.round(event.progress * 0.5)),
+          message: event.message,
+          currentIndex: event.currentIndex,
+          total: event.total,
+          outputPath: event.outputPath,
+          folderPath: downloaded.folderPath
+        });
+      },
+      "文案提取结果.txt"
+    );
+    if (!activeOptions?.keepSourceVideo) {
+      const removedCount = cleanupCopywritingMedia(downloaded.folderPath, transcribed.outputPath);
+      if (removedCount > 0) {
+        sendCopywritingEvent({
+          phase: "transcribing",
+          progress: 99,
+          message: `已清理原视频和录音文件 ${removedCount} 个`,
+          currentIndex: transcribed.total,
+          total: transcribed.total,
+          outputPath: transcribed.outputPath,
+          folderPath: downloaded.folderPath
+        });
+      }
+    }
+
+    const result: CopywritingResult = {
+      outputPath: transcribed.outputPath,
+      timelineOutputPath: transcribed.timelineOutputPath,
+      folderPath: downloaded.folderPath,
+      total: downloaded.total,
+      completed: transcribed.completed,
+      failed: downloaded.failed + transcribed.failed
+    };
+    sendCopywritingEvent({
+      phase: "done",
+      progress: 100,
+      message: `文案提取完成：成功 ${result.completed} 个，失败 ${result.failed} 个，用时：${formatDuration(Date.now() - startedAt)}`,
+      currentIndex: result.total,
+      total: result.total,
+      outputPath: result.outputPath,
+      folderPath: result.folderPath
+    });
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "文案提取失败";
+    sendCopywritingEvent({
+      phase: "failed",
+      progress: 100,
+      message,
+      currentIndex: 0,
+      total: 0
+    });
+    throw error;
+  }
 }
 
 function cleanupCopywritingMedia(folderPath: string, outputPath: string): number {

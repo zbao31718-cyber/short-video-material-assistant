@@ -2,15 +2,15 @@
 
 > 本文件是对当前源码和发布产物的事实整理，不是 Git 提交日志。  
 > 项目当前没有可用 Git 历史，日期无法精确追溯的改动按功能阶段记录。  
-> 最后核对：2026-12-14
+> 最后核对：2026-12-18
 
 ## 1. 当前进度
 
-- 当前版本：`1.0.4`
+- 当前版本：`1.1.0`
 - 当前产品名：短视频采集助手
 - 主平台：Windows 10/11 x64
-- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`
-- 当前安装包：`release/短视频采集助手-1.0.4-Setup.exe`（2026-12-14 已重建并删除旧版 `1.0.1` 安装包）
+- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.1.0` 免安装版，已内置绿色图标与 `resources/mcp/server.cjs`）
+- 当前安装包：`release/短视频采集助手-1.1.0-Setup.exe`（2026-12-18 已干净打包并删除旧版 `1.0.4` 安装包）
 - 类型检查：2026-12-14 执行 `npm.cmd run lint` 通过；`npm.cmd run dir:win` 与 `npm.cmd run dist:win` 均已干净完成
 - 人工验证：2026-12-14 用户已实测微信视频号下载功能可用；其余平台回归与安装包安装/卸载验证按 `TODO.md` 清单跟进
 
@@ -208,3 +208,18 @@
 - 新增官方 GNU GPL-3.0 协议文件 `LICENSE`，同步更新 `README.md` 与 `vendor/README.md`。
 - 隐私与安全扫描确认待提交源码/文档零敏感信息、零个人路径、零 Cookie/API Key，先推送至 GitHub 私密仓库（Private）并发布 `v1.0.4` Release（附带 `短视频采集助手-1.0.4-Setup.exe` 安装包），待人工核验后公开。
 - 公开后完善仓库展示：通过 `gh repo edit` 添加 12 个 GitHub Topics 检索标签（`douyin`、`xiaohongshu`、`tiktok`、`wechat-channels`、`video-downloader`、`sensevoice`、`sherpa-onnx`、`speech-to-text`、`asr`、`electron`、`windows`、`desktop-app`），并基于隔离空白会话截取主工作台与云端算力设置两张零隐私界面预览图（`docs/screenshots/workbench.png`、`docs/screenshots/cloud-asr-modal.png`）嵌入 `README.md`。
+
+## 9. 2026-12-18 改动记录（模块文案修正 & v1.1.0 Codex MCP 接入）
+
+- `src/renderer/App.tsx`：将左上角「单个视频下载」修改为「视频下载（支持多链接批量）」，将右上角「文案提取」修改为「文案提取（支持多链接批量）」，并同步更新说明文案、输入框提示与无障碍标签，如实反映两者的多链接批量提取与下载能力。
+- `UI_DESIGN.md`、`README.md`、`docs/screenshots/`：同步更新模块名称与界面预览截图。
+- **v1.1.0 桌面智能体调用（Codex / 通用 MCP）**：
+  - 升级 `package.json` 与 `package-lock.json` 版本号至 `1.1.0`，并将 `mcp/` 与 `docs/codex-skill/` 纳入 `extraResources`（打包至 `resources/mcp/`）。
+  - 新增 `src/main/agent-bridge.ts`：启动仅监听 `127.0.0.1` 随机端口的本地 HTTP 桥接服务，每次启动生成随机 32 字节 Bearer Token 写入 `%APPDATA%\短视频采集助手\agent-bridge.json`（权限 `0o600`），拒绝带 `Origin` 头的跨站请求，后台模式闲置 15 分钟自动退出。
+  - 新增 `mcp/server.cjs`（零外部依赖标准 MCP stdio 服务）与 `docs/codex-skill/SKILL.md`，暴露 `get_assistant_status`、`download_videos`、`extract_copywriting`、`transcribe_local_media`、`open_auth_window` 5 个工具，自动复用现有登录态与系统加密豆包 API Key，软件未运行时自动以 `--background` 静默后台拉起。
+  - 修改 `src/main/main.ts`：新增单实例锁 `app.requestSingleInstanceLock()` 与 `second-instance` 前台唤醒机制、支持 `--background` 模式，抽取共享的文案提取与平台授权窗口函数供 IPC 和本机桥接复用。
+  - 修改 `src/main/download-manager.ts`（新增 `downloadBatchAndWait`）与 `src/main/transcription-manager.ts`（新增 `transcribeExistingPaths`），不改动任何原有 GUI 下载/转写链路。
+  - 同步更新 `README.md`（Codex MCP 配置与 Skill 安装说明）、`ARCHITECTURE.md`、`PROJECT_CONTEXT.md`、`TODO.md`。
+- **验证结果**：
+  - `npm.cmd run lint` 与 `npm.cmd run dir:win` 通过；核查 `release/win-unpacked/短视频采集助手.exe` 版本信息为 `1.1.0`、内嵌绿色图标保留、`resources/mcp/server.cjs` 与 `resources/mcp/skill/SKILL.md` 已打入。
+  - 实测端到端 MCP stdio 协议：`initialize`、`tools/list`（5 个工具）、`tools/call(get_assistant_status)` 自动静默拉起 `1.1.0` 后台模式并复用已有微信视频号授权（`weixinAuthLoggedIn: true`）；无 Token / 错误 Token 返回 `401`、带 `Origin` 跨站头返回 `403`；`/api/shutdown` 正常退出并清除运行态端口与口令。

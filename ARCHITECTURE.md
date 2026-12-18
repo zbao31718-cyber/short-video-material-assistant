@@ -1,6 +1,6 @@
 # 系统架构
 
-> 适用版本：`1.0.4`  
+> 适用版本：`1.1.0`  
 > 本文描述当前源码真实调用关系，不包含已经从源码移除的历史记录功能。
 
 ## 1. 架构概览
@@ -103,6 +103,7 @@ Renderer 不直接调用主进程函数，所有功能经以下 IPC 频道完成
 | `profile:collect` | Renderer -> Main | 读取博主主页作品。 |
 | `profile:openPage` | Renderer -> Main | 打开主页窗口，供用户登录或预加载。 |
 | `auth:openDouyin` | Renderer -> Main | 打开抖音授权窗口。 |
+| `auth:openWeixin` / `auth:getWeixinStatus` | Renderer -> Main | 打开视频号（腾讯元宝）独立分区授权窗口 / 查询授权状态。 |
 | `library:open` | Renderer -> Main | 用系统资源管理器打开素材库。 |
 | `file:openText` | Renderer -> Main | 只允许打开绝对路径的 `.txt` 文件。 |
 | `transcription:startFiles` | Renderer -> Main | 选择一个或多个视频转写。 |
@@ -119,6 +120,12 @@ Renderer 不直接调用主进程函数，所有功能经以下 IPC 频道完成
 | `copywriting:event` | Main -> Renderer | 文案提取下载与转写进度。 |
 
 `src/shared/types.ts` 是以上接口的唯一类型契约。增加或修改 IPC 时，应同时更新 shared、preload、main 和 renderer，避免只改其中一层。
+
+### 4.1 本机智能体桥接与 MCP Server（1.1.0 新增）
+
+- `src/main/agent-bridge.ts`：在 Electron 主进程内启动仅监听 `127.0.0.1` 随机端口的本地 HTTP 桥接服务，每次启动生成 32 字节随机 Bearer Token 写入 `%APPDATA%\短视频采集助手\agent-bridge.json`（权限 `0o600`），并拒绝带浏览器 `Origin` 头的跨站请求。
+- `mcp/server.cjs`（打包后位于 `resources/mcp/server.cjs`）：零外部依赖的标准 MCP stdio 服务，供 Codex 及其他 MCP 客户端调用 `get_assistant_status`、`download_videos`、`extract_copywriting`、`transcribe_local_media`、`open_auth_window`。
+- 主进程通过 `app.requestSingleInstanceLock()` 保证单实例运行，支持 `--background` 后台静默模式（闲置 15 分钟自动退出）与前台窗口平滑唤醒。
 
 ## 5. 核心业务流程
 

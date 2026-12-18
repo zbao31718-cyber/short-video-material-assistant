@@ -30,9 +30,9 @@ import type {
   TranscriptionResult
 } from "../shared/types";
 
-const sampleText = "粘贴短视频平台分享文案或链接，例如：https://v.douyin.com/xxxx/";
+const sampleText = "粘贴短视频平台分享文案或链接（可一次粘贴多条，每行一个），例如：https://v.douyin.com/xxxx/";
 const profileSample = "粘贴抖音或小红书复制的整段博主主页分享文案，例如：https://v.douyin.com/xxxx/";
-const copywritingSample = "粘贴短视频平台分享文案或链接，例如：https://v.douyin.com/xxxx/";
+const copywritingSample = "粘贴短视频平台分享文案或链接（可一次粘贴多条，每行一个），例如：https://v.douyin.com/xxxx/";
 const videoOnlyOptions: DownloadOptions = { video: true, cover: false, music: false };
 type CloudConnectionState = "idle" | "checking" | "connected" | "failed";
 
@@ -854,8 +854,8 @@ export default function App() {
           <section className="panel">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold">单个视频下载</h2>
-                <p className="text-sm text-slate-500">请粘贴完整分享文案。</p>
+                <h2 className="text-lg font-semibold">视频下载（支持多链接批量）</h2>
+                <p className="text-sm text-slate-500">请粘贴完整分享文案，支持一次粘贴多条链接批量下载。</p>
               </div>
               <div className="inline-flex items-center gap-2 rounded-full bg-wechat-50 px-3 py-1 text-sm text-wechat-700">
                 <ShieldCheck size={15} />
@@ -865,7 +865,7 @@ export default function App() {
 
             <textarea
               className="text-area h-36"
-              aria-label="单个视频分享文案或链接"
+              aria-label="视频分享文案或链接（支持多链接批量）"
               placeholder={sampleText}
               value={input}
               onChange={(event) => setInput(event.target.value)}
@@ -910,8 +910,8 @@ export default function App() {
           <section className="panel">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold">文案提取</h2>
-                <p className="text-sm text-slate-500">粘贴分享文案，自动下载视频并提取成 txt。</p>
+                <h2 className="text-lg font-semibold">文案提取（支持多链接批量）</h2>
+                <p className="text-sm text-slate-500">支持一次粘贴多条链接，自动下载视频并批量提取成 txt。</p>
               </div>
               <div className="inline-flex items-center gap-2 rounded-full bg-slate-50 px-3 py-1 text-sm text-slate-500">
                 <FileText size={15} />
@@ -920,7 +920,7 @@ export default function App() {
             </div>
             <textarea
               className="text-area h-36"
-              aria-label="需要提取文案的视频分享文案或链接"
+              aria-label="需要提取文案的视频分享文案或链接（支持多链接批量）"
               placeholder={copywritingSample}
               value={copywritingInput}
               onChange={(event) => setCopywritingInput(event.target.value)}

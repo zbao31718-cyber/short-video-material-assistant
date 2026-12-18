@@ -129,6 +129,61 @@ export class TranscriptionManager {
     );
   }
 
+  async transcribeExistingPaths(
+    inputPaths: string[],
+    mode: TranscriptionMode = "local",
+    options?: CloudAsrOptions,
+    onProgress?: ProgressCallback,
+    outputFileName?: string
+  ): Promise<TranscriptionResult> {
+    const normalized = inputPaths.map((item) => item.trim()).filter(Boolean);
+    if (normalized.length === 0) {
+      throw new Error("请至少提供一个视频文件或文件夹路径。");
+    }
+
+    const collected: string[] = [];
+    let singleFolderPath: string | undefined;
+    for (const rawPath of normalized) {
+      if (!path.isAbsolute(rawPath)) {
+        throw new Error(`请提供绝对路径：${rawPath}`);
+      }
+      if (!fs.existsSync(rawPath)) {
+        throw new Error(`路径不存在：${rawPath}`);
+      }
+      const stat = fs.statSync(rawPath);
+      if (stat.isDirectory()) {
+        if (normalized.length === 1) {
+          singleFolderPath = rawPath;
+        }
+        collected.push(...findVideoFiles(rawPath));
+      } else if (stat.isFile()) {
+        if (VIDEO_EXTENSIONS.has(path.extname(rawPath).toLowerCase())) {
+          collected.push(rawPath);
+        }
+      }
+    }
+
+    const videos = sortVideoPaths([...new Set(collected)]);
+    if (videos.length === 0) {
+      throw new Error("指定的路径里没有找到可识别的视频文件。");
+    }
+
+    const outputDir = singleFolderPath || path.dirname(videos[0]);
+    const defaultName =
+      !singleFolderPath && videos.length === 1
+        ? `${path.basename(videos[0], path.extname(videos[0]))}-转文字.txt`
+        : "视频转文本结果.txt";
+    const outputPath = path.join(outputDir, safeTextFileName(outputFileName || defaultName));
+
+    return this.transcribeVideos(
+      videos,
+      outputPath,
+      mode,
+      options,
+      onProgress || ((event) => this.emit(event))
+    );
+  }
+
   private async transcribeVideos(
     videos: string[],
     outputPath: string,

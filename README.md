@@ -2,13 +2,13 @@
 
 短视频采集助手是一款面向内容运营和自媒体人员的桌面工具，支持下载抖音、TikTok、小红书、微信视频号等公开短视频、采集抖音/小红书博主主页视频，并使用本地 SenseVoiceSmall 或豆包云端算力把视频语音批量转换为简体中文 TXT。
 
-当前源码版本：`1.0.4`｜开源协议：[GNU GPL-3.0](./LICENSE)
+当前源码版本：`1.1.0`｜开源协议：[GNU GPL-3.0](./LICENSE)
 
-> **直接下载使用**：普通用户无需配置开发环境，可直接前往本仓库 [**Releases 页面**](https://github.com/zbao31718-cyber/short-video-material-assistant/releases/latest) 下载已内置 FFmpeg、yt-dlp 与本地模型的 `短视频采集助手-1.0.4-Setup.exe` 安装包。
+> **直接下载使用**：普通用户无需配置开发环境，可直接前往本仓库 [**Releases 页面**](https://github.com/zbao31718-cyber/short-video-material-assistant/releases/latest) 下载已内置 FFmpeg、yt-dlp 与本地模型的最新 Windows 安装包。
 
 ## 界面预览
 
-### 主工作台（单视频下载 / 文案提取 / 博主主页批量 / 视频转文本）
+### 主工作台（视频下载 / 文案提取（均支持多链接批量）/ 博主主页批量 / 视频转文本）
 
 ![主工作台界面](./docs/screenshots/workbench.png)
 
@@ -29,12 +29,13 @@
 - 可选同时导出普通文案和带开始/结束时间的时间轴文案。
 - 豆包 API Key 使用操作系统安全存储加密保存。
 - 主页采集日志自动保留最近 20 份，便于定位漏读或混入问题。
+- **内置 MCP Server 与 Codex Skill**：支持在 Codex、Claude Desktop、Cursor、Antigravity 等桌面智能体对话中直接发链接调用视频下载、文案提取与本地转文字（自动复用软件内授权会话与加密 API Key，支持软件未打开时静默后台拉起）。
 
 ## 支持状态
 
 | 平台/能力 | 当前状态 |
 | --- | --- |
-| Windows 10/11 x64 免安装版 / 安装包 | 当前主要测试与交付平台（均已同步至 `1.0.4`，安装包已内置应用图标） |
+| Windows 10/11 x64 免安装版 / 安装包 | 当前主要测试与交付平台（当前版本 `1.1.0`，安装包内置应用图标与 MCP 服务） |
 | Mac ARM64 | 打包目标已配置，但当前仓库缺少 Mac 原生工具，尚未在本项目副本验证 |
 | 抖音主页采集 | 需要在软件授权窗口登录抖音 |
 | 小红书主页采集 | 依赖当前公开网页结构和登录状态 |
@@ -149,8 +150,42 @@ npm.cmd run dist:win
 输出约定：
 
 ```text
-release/短视频采集助手-1.0.4-Setup.exe
+release/短视频采集助手-1.1.0-Setup.exe
 ```
+
+## 桌面智能体接入（Codex / MCP）
+
+从 `1.1.0` 起，软件内置了仅限本机 `127.0.0.1` 访问的随机口令桥接服务与零依赖标准 **MCP Server**（安装后位于软件目录 `resources/mcp/server.cjs`，源码仓库位于 `mcp/server.cjs`），可直接接入 **OpenAI Codex** 及其他支持 MCP 的桌面智能体。
+
+### 1. 在 Codex 中配置 MCP（`~/.codex/config.toml`）
+
+安装版默认配置（若修改过安装目录或使用免安装版，将路径替换为实际位置）：
+
+```toml
+[mcp_servers.short_video_assistant]
+command = "node"
+args = ["C:/Program Files/short-video-material-assistant/resources/mcp/server.cjs"]
+```
+
+如果使用源码或免安装版，也可以指定可执行文件路径：
+
+```toml
+[mcp_servers.short_video_assistant]
+command = "node"
+args = ["D:/你的路径/release/win-unpacked/resources/mcp/server.cjs"]
+```
+
+### 2. 安装 Codex Skill（可选，推荐）
+
+将 [docs/codex-skill/SKILL.md](./docs/codex-skill/SKILL.md)（安装包中位于 `resources/mcp/skill/SKILL.md`）复制到 `%USERPROFILE%\.agents\skills\short-video-material-assistant\SKILL.md`，重启 Codex 后即可直接在对话中发送短视频链接让智能体调用：
+
+- `get_assistant_status`：查询运行状态、素材库目录、视频号授权与云端 Key 状态（不返回密钥/Cookie）。
+- `download_videos`：批量下载一条或多条链接到素材库。
+- `extract_copywriting`：自动下载并转文字，把提取后的文案全文回传给智能体继续分析或改写（默认走免费本地 SenseVoiceSmall，显式指定 `mode: "cloud"` 才用豆包云端）。
+- `transcribe_local_media`：批量转写本机视频文件或文件夹（不删除用户原视频）。
+- `open_auth_window`：授权过期时弹出抖音或视频号（腾讯元宝）登录窗口供本人扫码。
+
+软件未打开时，MCP 会自动以 `--background` 静默后台拉起，闲置 15 分钟后自动退出；期间手动打开桌面图标会无缝恢复到前台界面。
 
 ## Mac ARM64 构建
 
