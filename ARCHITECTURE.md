@@ -1,6 +1,6 @@
 # 系统架构
 
-> 适用版本：`1.1.0`  
+> 适用版本：`1.2.0`  
 > 本文描述当前源码真实调用关系，不包含已经从源码移除的历史记录功能。
 
 ## 1. 架构概览
@@ -104,6 +104,8 @@ Renderer 不直接调用主进程函数，所有功能经以下 IPC 频道完成
 | `profile:openPage` | Renderer -> Main | 打开主页窗口，供用户登录或预加载。 |
 | `auth:openDouyin` | Renderer -> Main | 打开抖音授权窗口。 |
 | `auth:openWeixin` / `auth:getWeixinStatus` | Renderer -> Main | 打开视频号（腾讯元宝）独立分区授权窗口 / 查询授权状态。 |
+| `agent:getIntegrationInfo` / `agent:pickConfigPath` / `agent:applyIntegration` | Renderer -> Main | 探测本机与智能体配置路径、手动选择路径、无损写入 Codex / Antigravity MCP 与 Skill。 |
+| `app:getInfo` / `update:*` / `update:downloadEvent` | Renderer <-> Main | 查询应用版本与启动清理提示、检测 GitHub 最新版本、流式下载新版安装包、运行安装并登记安装后自动清理。 |
 | `library:open` | Renderer -> Main | 用系统资源管理器打开素材库。 |
 | `file:openText` | Renderer -> Main | 只允许打开绝对路径的 `.txt` 文件。 |
 | `transcription:startFiles` | Renderer -> Main | 选择一个或多个视频转写。 |

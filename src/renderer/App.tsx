@@ -1,10 +1,12 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowUpCircle,
   CheckCircle2,
   Cloud,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   FileVideo2,
   FolderOpen,
@@ -31,7 +33,9 @@ import type {
   ProfileVideoItem,
   TranscriptionEvent,
   TranscriptionMode,
-  TranscriptionResult
+  TranscriptionResult,
+  UpdateCheckResult,
+  UpdateDownloadEvent
 } from "../shared/types";
 
 const sampleText = "粘贴短视频平台分享文案或链接（可一次粘贴多条，每行一个），例如：https://v.douyin.com/xxxx/";
@@ -110,6 +114,20 @@ export default function App() {
     tone: "idle",
     message: ""
   });
+  const [appVersion, setAppVersion] = useState("");
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | undefined>();
+  const [updateCheckError, setUpdateCheckError] = useState("");
+  const [updateAutoDeleteInstaller, setUpdateAutoDeleteInstaller] = useState(true);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateDownload, setUpdateDownload] = useState<UpdateDownloadEvent>({
+    phase: "idle",
+    progress: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    message: ""
+  });
 
   const allTasks = Object.values(tasks);
   const batchTasks = batchTaskIds.map((id) => tasks[id]).filter(Boolean);
@@ -171,11 +189,36 @@ export default function App() {
       setCopywritingProgress(event);
       setCopywritingBusy(event.phase === "downloading" || event.phase === "transcribing");
     });
+    const offUpdateDownload = window.shortVideoAssistant.onUpdateDownloadEvent((event) => {
+      setUpdateDownload(event);
+    });
     return () => {
       offDownloads();
       offProfile();
       offTranscription();
       offCopywriting();
+      offUpdateDownload();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.shortVideoAssistant
+      .getAppInfo()
+      .then((info) => {
+        if (cancelled) {
+          return;
+        }
+        setAppVersion(info.version);
+        if (info.startupNotice) {
+          setNotice(info.startupNotice);
+        }
+      })
+      .catch(() => {
+        // Ignore version lookup failures.
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -192,7 +235,11 @@ export default function App() {
       if (event.key !== "Escape") {
         return;
       }
-      if (agentSetupOpen) {
+      if (updateModalOpen) {
+        if (updateDownload.phase !== "downloading") {
+          setUpdateModalOpen(false);
+        }
+      } else if (agentSetupOpen) {
         setAgentSetupOpen(false);
       } else if (cloudSettingsOpen) {
         handleCloseCloudSettings();
@@ -204,7 +251,17 @@ export default function App() {
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [agentSetupOpen, cloudSettingsOpen, copywritingDone, profileListOpen, cloudApiKey, cloudKeySaved, cloudConnection.state]);
+  }, [
+    updateModalOpen,
+    updateDownload.phase,
+    agentSetupOpen,
+    cloudSettingsOpen,
+    copywritingDone,
+    profileListOpen,
+    cloudApiKey,
+    cloudKeySaved,
+    cloudConnection.state
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -574,6 +631,96 @@ export default function App() {
     }
   }
 
+  async function runUpdateCheck() {
+    setUpdateChecking(true);
+    setUpdateCheckError("");
+    try {
+      const result = await window.shortVideoAssistant.checkForUpdates();
+      setUpdateCheckResult(result);
+      if (result.currentVersion) {
+        setAppVersion(result.currentVersion);
+      }
+    } catch (error) {
+      setUpdateCheckError(error instanceof Error ? error.message : "检查更新失败，请检查网络后重试");
+    } finally {
+      setUpdateChecking(false);
+    }
+  }
+
+  async function handleOpenUpdateModal() {
+    setUpdateModalOpen(true);
+    if (updateDownload.phase !== "downloading") {
+      await runUpdateCheck();
+    }
+  }
+
+  async function handleDownloadUpdate() {
+    if (!updateCheckResult?.downloadUrl) {
+      return;
+    }
+    setUpdateCheckError("");
+    setUpdateDownload({
+      phase: "downloading",
+      progress: 0,
+      downloadedBytes: 0,
+      totalBytes: updateCheckResult.assetSize || 0,
+      message: "正在连接 GitHub 下载更新包..."
+    });
+    try {
+      const filePath = await window.shortVideoAssistant.downloadUpdate(
+        updateCheckResult.downloadUrl,
+        updateCheckResult.assetName
+      );
+      setNotice(`新版安装包已下载完成：${filePath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "下载更新包失败";
+      if (!message.includes("已取消")) {
+        setNotice(message);
+      }
+    }
+  }
+
+  async function handleCancelUpdateDownload() {
+    await window.shortVideoAssistant.cancelUpdateDownload();
+  }
+
+  async function handleInstallDownloadedUpdate() {
+    if (!updateDownload.filePath) {
+      return;
+    }
+    setUpdateInstalling(true);
+    try {
+      await window.shortVideoAssistant.openDownloadedUpdate(
+        updateDownload.filePath,
+        updateCheckResult?.latestVersion,
+        updateAutoDeleteInstaller
+      );
+      setNotice("正在启动新版安装程序，当前软件即将退出以便完成覆盖安装");
+    } catch (error) {
+      setUpdateCheckError(error instanceof Error ? error.message : "启动安装包失败");
+      setUpdateInstalling(false);
+    }
+  }
+
+  async function handleShowUpdateInFolder() {
+    if (!updateDownload.filePath) {
+      return;
+    }
+    try {
+      await window.shortVideoAssistant.showUpdateInFolder(updateDownload.filePath);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开文件夹失败");
+    }
+  }
+
+  async function handleOpenUpdateReleasePage() {
+    try {
+      await window.shortVideoAssistant.openUpdateReleasePage(updateCheckResult?.releaseUrl);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打开 GitHub 发布页失败");
+    }
+  }
+
   function handleSelectCloudMode() {
     setTranscriptionMode("cloud");
     if (cloudConnection.state !== "connected") {
@@ -907,17 +1054,24 @@ export default function App() {
               <Download size={22} />
             </div>
             <div>
-              <h1 className="text-xl font-semibold">短视频采集助手</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold">短视频采集助手</h1>
+                {appVersion && (
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+                    v{appVersion}
+                  </span>
+                )}
+              </div>
               <p className="text-sm text-slate-500">短视频素材采集与转文字工具</p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
-            <button className="btn-secondary px-4" onClick={handleOpenDouyinAuth}>
+          <div className="flex items-center gap-2">
+            <button className="btn-secondary px-3.5" onClick={handleOpenDouyinAuth}>
               <KeyRound size={16} />
               抖音授权
             </button>
             <button
-              className="btn-secondary px-4"
+              className="btn-secondary px-3.5"
               disabled={weixinAuthOpening}
               onClick={handleOpenWeixinAuth}
               title={
@@ -930,13 +1084,24 @@ export default function App() {
               <span>视频号授权</span>
               {weixinAuthLoggedIn && <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="已授权" />}
             </button>
-            <button className="btn-secondary px-4" onClick={handleOpenAgentSetup}>
+            <button className="btn-secondary px-3.5" onClick={handleOpenAgentSetup}>
               <Plug size={16} />
               智能体接入
             </button>
-            <button className="btn-secondary px-4" onClick={handleOpenLibrary}>
+            <button className="btn-secondary px-3.5" onClick={handleOpenLibrary}>
               <FolderOpen size={16} />
               打开素材库
+            </button>
+            <button className="btn-secondary px-3.5" onClick={handleOpenUpdateModal}>
+              {updateChecking || updateDownload.phase === "downloading" ? (
+                <RefreshCw className="animate-spin" size={16} />
+              ) : (
+                <ArrowUpCircle size={16} />
+              )}
+              <span>检查更新</span>
+              {updateCheckResult?.hasUpdate && (
+                <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="发现新版本" />
+              )}
             </button>
           </div>
         </div>
@@ -1367,6 +1532,188 @@ export default function App() {
                   下载已选
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {updateModalOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && updateDownload.phase !== "downloading") {
+              setUpdateModalOpen(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-lg border border-black/5 bg-white p-5 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="app-update-title"
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h3 id="app-update-title" className="text-lg font-semibold">检查更新</h3>
+                <p className="mt-1 text-sm leading-5 text-slate-500">
+                  从 GitHub 官方发布页检查最新版本并下载安装包。
+                </p>
+              </div>
+              <button
+                className="icon-button shrink-0"
+                aria-label="关闭更新窗口"
+                disabled={updateDownload.phase === "downloading"}
+                onClick={() => setUpdateModalOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {updateChecking && (
+              <div className="mb-4 flex items-center gap-3 rounded-md border border-black/10 bg-slate-50 px-4 py-4 text-sm text-slate-600">
+                <RefreshCw className="shrink-0 animate-spin text-wechat-600" size={18} />
+                <span>正在连接 GitHub 检查最新版本...</span>
+              </div>
+            )}
+
+            {!updateChecking && updateCheckError && (
+              <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
+                {updateCheckError}
+              </div>
+            )}
+
+            {!updateChecking && !updateCheckError && updateCheckResult && !updateCheckResult.hasUpdate && (
+              <div className="mb-4 flex items-start gap-3 rounded-md border border-wechat-200 bg-wechat-50 px-4 py-3.5 text-sm text-wechat-800">
+                <CheckCircle2 className="mt-0.5 shrink-0 text-wechat-600" size={18} />
+                <div>
+                  <p className="font-medium">当前已是最新版本（v{updateCheckResult.currentVersion}）</p>
+                  <p className="mt-0.5 text-xs text-wechat-700">
+                    GitHub 最新发布版本为 v{updateCheckResult.latestVersion}，无需更新。
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!updateChecking && updateCheckResult?.hasUpdate && (
+              <div className="mb-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-wechat-200 bg-wechat-50 px-3.5 py-2.5 text-sm">
+                  <span className="font-semibold text-wechat-800">
+                    发现新版本：v{updateCheckResult.currentVersion} → v{updateCheckResult.latestVersion}
+                  </span>
+                  {updateCheckResult.assetSize ? (
+                    <span className="text-xs text-wechat-700">
+                      安装包约 {(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} MB
+                    </span>
+                  ) : null}
+                </div>
+
+                {updateCheckResult.releaseNotes && (
+                  <div>
+                    <div className="mb-1 text-xs font-medium text-slate-600">更新说明</div>
+                    <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-black/10 bg-[#fafafa] p-3 text-xs leading-5 text-slate-700">
+                      {updateCheckResult.releaseNotes}
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
+                    checked={updateAutoDeleteInstaller}
+                    disabled={updateInstalling}
+                    onChange={(event) => setUpdateAutoDeleteInstaller(event.target.checked)}
+                  />
+                  <span className="min-w-0 leading-5">
+                    <span className="font-medium text-slate-700">安装完成后自动删除安装包</span>
+                    <span className="mt-0.5 block text-slate-500">
+                      新版安装完成并启动后自动清理下载的安装包文件；若中途取消安装则保留安装包。
+                    </span>
+                  </span>
+                </label>
+
+                {(updateDownload.phase === "downloading" ||
+                  updateDownload.phase === "done" ||
+                  updateDownload.phase === "failed") && (
+                  <div className="rounded-md border border-black/10 bg-slate-50 p-3">
+                    <ProgressBar
+                      progress={updateDownload.progress}
+                      tone={updateDownload.phase === "failed" ? "error" : "normal"}
+                    />
+                    <p
+                      className={`mt-2 break-words text-xs leading-5 ${
+                        updateDownload.phase === "failed" ? "text-red-600" : "text-slate-600"
+                      }`}
+                    >
+                      {updateDownload.message}
+                    </p>
+                    {updateDownload.phase === "done" && updateDownload.filePath && (
+                      <p className="mt-1 break-all font-mono text-xs leading-5 text-slate-500">
+                        {updateDownload.filePath}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={updateInstalling}
+                onClick={handleOpenUpdateReleasePage}
+              >
+                <ExternalLink size={15} />
+                打开 GitHub 发布页
+              </button>
+
+              {!updateChecking && (!updateCheckResult || !updateCheckResult.hasUpdate) && (
+                <button type="button" className="btn-primary" onClick={runUpdateCheck}>
+                  <RefreshCw size={15} />
+                  重新检查
+                </button>
+              )}
+
+              {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase === "downloading" && (
+                <button type="button" className="btn-danger" onClick={handleCancelUpdateDownload}>
+                  <XCircle size={15} />
+                  取消下载
+                </button>
+              )}
+
+              {!updateChecking &&
+                updateCheckResult?.hasUpdate &&
+                updateDownload.phase !== "downloading" &&
+                updateDownload.phase !== "done" &&
+                updateCheckResult.downloadUrl && (
+                  <button type="button" className="btn-primary" onClick={handleDownloadUpdate}>
+                    <Download size={15} />
+                    下载新版安装包
+                  </button>
+                )}
+
+              {!updateChecking && updateDownload.phase === "done" && updateDownload.filePath && (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={updateInstalling}
+                    onClick={handleShowUpdateInFolder}
+                  >
+                    <FolderOpen size={15} />
+                    打开文件夹
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={updateInstalling}
+                    onClick={handleInstallDownloadedUpdate}
+                  >
+                    {updateInstalling ? <RefreshCw className="animate-spin" size={15} /> : <ArrowUpCircle size={15} />}
+                    立即运行安装
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

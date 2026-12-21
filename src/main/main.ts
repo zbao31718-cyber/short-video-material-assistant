@@ -11,6 +11,7 @@ import { clearCloudApiKey, hasSavedCloudApiKey, loadCloudApiKey, saveCloudApiKey
 import { getWeixinAuthStatus, YUANBAO_AUTH_PARTITION, YUANBAO_LOGIN_URL } from "./weixin-sph.js";
 import { AgentBridgeServer } from "./agent-bridge.js";
 import { applyAgentIntegration, getAgentIntegrationInfo, pickAgentConfigPath } from "./agent-setup.js";
+import { AppUpdater } from "./app-updater.js";
 
 let mainWindow: BrowserWindow | undefined;
 let lastProfileWindow: BrowserWindow | undefined;
@@ -19,6 +20,7 @@ let lastProfileRequestUrl = "";
 let downloadManager: DownloadManager | undefined;
 let transcriptionManager: TranscriptionManager | undefined;
 let agentBridge: AgentBridgeServer | undefined;
+let appUpdater: AppUpdater | undefined;
 let backgroundMode = process.argv.includes("--background");
 const blockedProtocols = ["bytedance:", "douyin:", "snssdk1128:", "snssdk2329:", "aweme:", "weixin:"];
 
@@ -114,6 +116,8 @@ if (gotSingleInstanceLock) {
     Menu.setApplicationMenu(null);
     configureDefaultBrowserSession();
     registerProtocolGuards();
+    appUpdater = new AppUpdater(() => mainWindow);
+    appUpdater.cleanupPendingInstallerOnStartup();
     registerIpc();
     await createWindow();
     agentBridge = new AgentBridgeServer({
@@ -148,6 +152,7 @@ if (gotSingleInstanceLock) {
 }
 
 app.on("before-quit", () => {
+  appUpdater?.cancelDownload();
   agentBridge?.stop();
 });
 
@@ -304,6 +309,43 @@ function registerIpc(): void {
       return applyAgentIntegration(target, customConfigPath, installSkill !== false);
     }
   );
+
+  ipcMain.handle("app:getInfo", async () => ({
+    version: app.getVersion(),
+    startupNotice: appUpdater?.consumeStartupNotice()
+  }));
+
+  ipcMain.handle("update:check", async () => {
+    assertUpdaterReady();
+    return appUpdater!.checkForUpdates();
+  });
+
+  ipcMain.handle("update:download", async (_event, downloadUrl: string, suggestedFileName?: string) => {
+    assertUpdaterReady();
+    return appUpdater!.downloadUpdate(downloadUrl, suggestedFileName);
+  });
+
+  ipcMain.handle("update:cancelDownload", async () => {
+    appUpdater?.cancelDownload();
+  });
+
+  ipcMain.handle(
+    "update:openInstaller",
+    async (_event, filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) => {
+      assertUpdaterReady();
+      await appUpdater!.openDownloadedInstaller(filePath, targetVersion, autoDeleteAfterInstall !== false);
+    }
+  );
+
+  ipcMain.handle("update:showInFolder", async (_event, filePath: string) => {
+    assertUpdaterReady();
+    appUpdater!.showDownloadedInFolder(filePath);
+  });
+
+  ipcMain.handle("update:openReleasePage", async (_event, releaseUrl?: string) => {
+    assertUpdaterReady();
+    await appUpdater!.openReleasePage(releaseUrl);
+  });
 }
 
 async function openDouyinAuthWindow(): Promise<void> {
@@ -572,5 +614,11 @@ function getUsableProfileWindow(profileText: string): BrowserWindow | undefined 
 function assertReady(): void {
   if (!downloadManager || !transcriptionManager) {
     throw new Error("应用尚未准备完成");
+  }
+}
+
+function assertUpdaterReady(): void {
+  if (!appUpdater) {
+    throw new Error("更新模块尚未准备完成");
   }
 }

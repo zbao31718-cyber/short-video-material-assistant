@@ -2,15 +2,15 @@
 
 > 本文件是对当前源码和发布产物的事实整理，不是 Git 提交日志。  
 > 项目当前没有可用 Git 历史，日期无法精确追溯的改动按功能阶段记录。  
-> 最后核对：2026-12-18
+> 最后核对：2026-12-21
 
 ## 1. 当前进度
 
-- 当前版本：`1.1.1`
+- 当前版本：`1.2.0`
 - 当前产品名：短视频采集助手
 - 主平台：Windows 10/11 x64
-- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.1.1` 免安装版，已内置绿色图标、MCP 服务与智能体一键接入弹窗）
-- 当前安装包：`release/短视频采集助手-1.1.1-Setup.exe`（2026-12-18 已干净打包并删除旧版 `1.1.0` 安装包）
+- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.2.0` 免安装版，内置绿色图标、MCP 一键接入与检查更新）
+- 当前安装包：`release/短视频采集助手-1.2.0-Setup.exe`（2026-12-21 已干净打包并删除旧版 `1.1.1` 安装包）
 - 类型检查：2026-12-14 执行 `npm.cmd run lint` 通过；`npm.cmd run dir:win` 与 `npm.cmd run dist:win` 均已干净完成
 - 人工验证：2026-12-14 用户已实测微信视频号下载功能可用；其余平台回归与安装包安装/卸载验证按 `TODO.md` 清单跟进
 
@@ -228,3 +228,14 @@
   - 新增 `src/main/agent-setup.ts`：动态探测本机软件安装路径、Node.js 路径（未安装 Node.js 时自动切换为内置免 Node 模式）、`CODEX_HOME`/`~/.codex/config.toml` 与 `~/.gemini/config/mcp_config.json`；实现 TOML/JSON 无损合并写入（保留其他 MCP 配置并自动生成 `.bak` 备份）、支持自定义路径选择、同步写入 `SKILL.md` 及配置复制。
   - 更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`、`src/renderer/App.tsx`：新增 `agent:getIntegrationInfo` / `agent:pickConfigPath` / `agent:applyIntegration` IPC 与顶部栏「智能体接入」模态弹窗。
   - 同步更新 `UI_DESIGN.md`、`README.md`、`docs/screenshots/agent-setup-modal.png` 等文档与截图；通过 TOML/JSON 无损合并单元测试、免 Node 模式端到端 MCP 测试、`npm.cmd run lint` 与 `npm.cmd run dist:win`。
+
+## 10. 2026-12-21 改动记录（v1.2.0 检查更新与安装后自动删除安装包）
+
+- 版本号升级：`package.json`、`package-lock.json` 与 `mcp/server.cjs` 升级至 `1.2.0`。
+- 新增 `src/main/app-updater.ts`：
+  - 请求 GitHub Releases Latest 接口并用语义化版本比较检测新版，自动匹配平台安装包（Windows 优先 `Setup.exe`）。
+  - 使用 Electron `net.request` 带实时进度条下载安装包至系统「下载」目录，严格白名单校验仅允许 GitHub 官方 HTTPS 域名与重定向，支持中途取消并清理 `.downloading` 临时文件。
+  - 支持「安装完成后自动删除安装包」（默认勾选）：启动安装前记录受管安装包路径与目标版本号至 `%APPDATA%\短视频采集助手\pending-update-cleanup.json` 并自动退出旧软件以便 NSIS 覆盖安装；新版首次启动并确认版本已升级后安全自动删除该安装包并弹出清理提示（若中途取消安装则保留安装包，且绝不删除非本软件安装包文件）。
+- 更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`、`src/renderer/App.tsx`：顶部栏新增当前版本徽标与「检查更新」按钮及完整状态模态弹窗。
+- 同步更新 `UI_DESIGN.md`、`README.md`、`PROJECT_CONTEXT.md`、`ARCHITECTURE.md`、`TODO.md` 与 `docs/screenshots/workbench.png`、`docs/screenshots/update-modal.png`。
+- 验证：`npm.cmd run lint`、语义化版本/域名白名单/自动清理单元测试、GitHub 真实 Latest Release 连通测试与 `npm.cmd run dist:win` 全部通过。

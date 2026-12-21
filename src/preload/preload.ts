@@ -4,6 +4,7 @@ import type {
   AgentIntegrationInfo,
   AgentTarget,
   AppApi,
+  AppMetaInfo,
   CloudAsrOptions,
   CopywritingEvent,
   CopywritingOptions,
@@ -16,6 +17,8 @@ import type {
   TranscriptionEvent,
   TranscriptionMode,
   TranscriptionResult,
+  UpdateCheckResult,
+  UpdateDownloadEvent,
   WeixinAuthStatus
 } from "../shared/types.js";
 
@@ -51,6 +54,15 @@ const api: AppApi = {
     ipcRenderer.invoke("agent:pickConfigPath", target, currentPath) as Promise<string | undefined>,
   applyAgentIntegration: (target: AgentTarget, customConfigPath?: string, installSkill?: boolean) =>
     ipcRenderer.invoke("agent:applyIntegration", target, customConfigPath, installSkill) as Promise<AgentIntegrationApplyResult>,
+  getAppInfo: () => ipcRenderer.invoke("app:getInfo") as Promise<AppMetaInfo>,
+  checkForUpdates: () => ipcRenderer.invoke("update:check") as Promise<UpdateCheckResult>,
+  downloadUpdate: (downloadUrl: string, suggestedFileName?: string) =>
+    ipcRenderer.invoke("update:download", downloadUrl, suggestedFileName) as Promise<string>,
+  cancelUpdateDownload: () => ipcRenderer.invoke("update:cancelDownload"),
+  openDownloadedUpdate: (filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) =>
+    ipcRenderer.invoke("update:openInstaller", filePath, targetVersion, autoDeleteAfterInstall),
+  showUpdateInFolder: (filePath: string) => ipcRenderer.invoke("update:showInFolder", filePath),
+  openUpdateReleasePage: (releaseUrl?: string) => ipcRenderer.invoke("update:openReleasePage", releaseUrl),
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => {
     const listener = (_: Electron.IpcRendererEvent, event: DownloadEvent) => callback(event);
     ipcRenderer.on("downloads:event", listener);
@@ -70,6 +82,11 @@ const api: AppApi = {
     const listener = (_: Electron.IpcRendererEvent, event: CopywritingEvent) => callback(event);
     ipcRenderer.on("copywriting:event", listener);
     return () => ipcRenderer.removeListener("copywriting:event", listener);
+  },
+  onUpdateDownloadEvent: (callback: (event: UpdateDownloadEvent) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, event: UpdateDownloadEvent) => callback(event);
+    ipcRenderer.on("update:downloadEvent", listener);
+    return () => ipcRenderer.removeListener("update:downloadEvent", listener);
   }
 };
 

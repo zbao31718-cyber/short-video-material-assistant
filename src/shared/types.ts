@@ -57,6 +57,33 @@ export interface AgentIntegrationApplyResult {
   message: string;
 }
 
+export interface AppMetaInfo {
+  version: string;
+  startupNotice?: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName?: string;
+  releaseNotes?: string;
+  publishedAt?: string;
+  releaseUrl: string;
+  assetName?: string;
+  assetSize?: number;
+  downloadUrl?: string;
+}
+
+export interface UpdateDownloadEvent {
+  phase: "idle" | "downloading" | "done" | "cancelled" | "failed";
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  filePath?: string;
+  message: string;
+}
+
 export interface ParsedShare {
   id: string;
   platform: Platform;
@@ -196,8 +223,16 @@ export interface AppApi {
     customConfigPath?: string,
     installSkill?: boolean
   ) => Promise<AgentIntegrationApplyResult>;
+  getAppInfo: () => Promise<AppMetaInfo>;
+  checkForUpdates: () => Promise<UpdateCheckResult>;
+  downloadUpdate: (downloadUrl: string, suggestedFileName?: string) => Promise<string>;
+  cancelUpdateDownload: () => Promise<void>;
+  openDownloadedUpdate: (filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) => Promise<void>;
+  showUpdateInFolder: (filePath: string) => Promise<void>;
+  openUpdateReleasePage: (releaseUrl?: string) => Promise<void>;
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => () => void;
   onProfileCollectEvent: (callback: (event: ProfileCollectEvent) => void) => () => void;
   onTranscriptionEvent: (callback: (event: TranscriptionEvent) => void) => () => void;
   onCopywritingEvent: (callback: (event: CopywritingEvent) => void) => () => void;
+  onUpdateDownloadEvent: (callback: (event: UpdateDownloadEvent) => void) => () => void;
 }
