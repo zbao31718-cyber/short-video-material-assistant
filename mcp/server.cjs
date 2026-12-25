@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const SERVER_NAME = "short-video-material-assistant";
-const SERVER_VERSION = "1.2.0";
+const SERVER_VERSION = "1.3.0";
 const APP_DATA_FOLDER = "短视频采集助手";
 const BRIDGE_INFO_FILE = "agent-bridge.json";
 const STARTUP_WAIT_MS = 25_000;

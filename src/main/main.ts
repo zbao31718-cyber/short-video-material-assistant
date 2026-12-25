@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, Menu, ipcMain, shell } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from "electron";
 import { DownloadManager } from "./download-manager.js";
 import { TranscriptionManager } from "./transcription-manager.js";
-import { ensureLibrary, safeFileBase } from "./paths.js";
+import { ensureLibrary, getLibrarySettingsInfo, resetLibraryRoot, safeFileBase, updateLibraryRoot } from "./paths.js";
 import { extractShareUrls } from "./parsers.js";
 import { ACCEPT_LANGUAGE, applyBrowserIdentity, configureDefaultBrowserSession, getChromeUserAgent } from "./browser-env.js";
 import type { AgentTarget, CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
@@ -189,6 +189,33 @@ function registerIpc(): void {
   ipcMain.handle("library:open", async () => {
     assertReady();
     await downloadManager!.openLibrary();
+  });
+
+  ipcMain.handle("library:getSettings", async () => getLibrarySettingsInfo());
+
+  ipcMain.handle("library:chooseRoot", async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new Error("应用窗口尚未准备完成");
+    }
+    const current = getLibrarySettingsInfo();
+    const defaultPath = fs.existsSync(current.activeRoot) ? current.activeRoot : app.getPath("videos");
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: "选择默认素材库保存文件夹",
+      defaultPath,
+      properties: ["openDirectory", "createDirectory"]
+    });
+    if (selected.canceled || selected.filePaths.length === 0) {
+      return undefined;
+    }
+    const updated = updateLibraryRoot(selected.filePaths[0]);
+    downloadManager?.getLibraryInfo();
+    return updated;
+  });
+
+  ipcMain.handle("library:resetRoot", async () => {
+    const updated = resetLibraryRoot();
+    downloadManager?.getLibraryInfo();
+    return updated;
   });
 
   ipcMain.handle("file:openText", async (_event, filePath: string) => {

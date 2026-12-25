@@ -2,16 +2,16 @@
 
 > 本文件是对当前源码和发布产物的事实整理，不是 Git 提交日志。  
 > 项目当前没有可用 Git 历史，日期无法精确追溯的改动按功能阶段记录。  
-> 最后核对：2026-12-21
+> 最后核对：2026-12-24
 
 ## 1. 当前进度
 
-- 当前版本：`1.2.0`
+- 当前版本：`1.3.0`
 - 当前产品名：短视频采集助手
 - 主平台：Windows 10/11 x64
-- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.2.0` 免安装版，内置绿色图标、MCP 一键接入与检查更新）
-- 当前安装包：`release/短视频采集助手-1.2.0-Setup.exe`（2026-12-21 已干净打包并删除旧版 `1.1.1` 安装包）
-- 类型检查：2026-12-14 执行 `npm.cmd run lint` 通过；`npm.cmd run dir:win` 与 `npm.cmd run dist:win` 均已干净完成
+- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.3.0` 免安装版，内置绿色图标、自定义素材库位置、四分页统一设置中心、MCP 一键接入与检查更新）
+- 当前安装包：`release/短视频采集助手-1.3.0-Setup.exe`（2026-12-25 已干净打包并删除旧版 `1.2.0` 安装包）
+- 类型检查与打包：2026-12-25 执行 `npm.cmd run lint` 与 `npm.cmd run dist:win` 均已通过；9 项自定义素材库核心单元测试与 1280×914 全页面/设置四分页离屏截图验收通过
 - 人工验证：2026-12-14 用户已实测微信视频号下载功能可用；其余平台回归与安装包安装/卸载验证按 `TODO.md` 清单跟进
 
 ## 2. 已完成开发内容
@@ -239,3 +239,20 @@
 - 更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`、`src/renderer/App.tsx`：顶部栏新增当前版本徽标与「检查更新」按钮及完整状态模态弹窗。
 - 同步更新 `UI_DESIGN.md`、`README.md`、`PROJECT_CONTEXT.md`、`ARCHITECTURE.md`、`TODO.md` 与 `docs/screenshots/workbench.png`、`docs/screenshots/update-modal.png`。
 - 验证：`npm.cmd run lint`、语义化版本/域名白名单/自动清理单元测试、GitHub 真实 Latest Release 连通测试与 `npm.cmd run dist:win` 全部通过。
+
+## 11. 2026-12-24 改动记录（v1.3.0 自定义素材库默认位置 & 顶部栏精简与统一设置弹窗）
+
+- 版本号升级：`package.json`、`package-lock.json` 与 `mcp/server.cjs` 升级至 `1.3.0`。
+- **自定义素材库默认位置**：
+  - 新增 `src/main/app-settings.ts`：在 `%APPDATA%\短视频采集助手\app-settings.json` 持久化非敏感应用偏好设置（`libraryRoot`），与 `safeStorage` 加密的 `cloud-asr-key.enc` 严格隔离。
+  - 更新 `src/main/paths.ts`：新增 `getDefaultLibraryRoot`、`validateWritableDirectory`（创建并清理探针文件真实校验写权限，拒绝相对路径、普通文件、不可达磁盘、只读目录与 `videos` 同名文件冲突）、`resolveLibraryState`、`getLibrarySettingsInfo`、`updateLibraryRoot`、`resetLibraryRoot`；当自定义路径/外接磁盘不可用时自动安全回退默认位置并返回提醒，且绝不删除或移动原目录已有用户文件。
+  - 更新 `src/main/download-manager.ts`：修复 `downloadVideosForCopywriting` 与 `buildFilePath` 直接读取缓存 `this.library` 的问题，统一改为实时调用 `this.getLibraryInfo()`，确保更改素材库后四大模块、「打开素材库」及 MCP 调用均立即生效无需重启。
+  - 更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`：新增 `LibrarySettingsInfo` 类型与 `library:getSettings` / `library:chooseRoot` / `library:resetRoot` IPC 通道。
+- **顶部栏精简与四分页统一设置弹窗（方案 1）**：
+  - 更新 `src/renderer/App.tsx`：顶部栏右侧从 5 个按钮精简为「打开素材库」与「设置」（有新版时绿点提示、自定义路径失效时琥珀色点提示）；点击「设置」打开统一模态窗口，左侧二级菜单分为「存储与素材库」「平台授权」「智能体接入」「关于与更新」4 个分页，100% 保留原有功能；云端「算力设置」保持就近留在「视频转文本」模块内。
+  - 更新 `src/main/weixin-sph.ts`、`src/main/profile-crawler.ts`、`src/main/yt-dlp.ts`：同步授权提示文案为「点击右上角「设置」→「平台授权」」。
+  - 同步更新 `UI_DESIGN.md`、`README.md`、`PROJECT_CONTEXT.md`、`ARCHITECTURE.md`、`TODO.md` 及 `docs/screenshots/` 零隐私截图。
+- **验证结果**：
+  - `npm.cmd run lint` 与 `npm.cmd run build` 通过；9 项自定义素材库单元测试（默认路径、自定义写入、动态切换、`DownloadManager` 实时生效、各类非法路径拦截、磁盘断开自动回退、重置保留旧文件、损坏配置降级）全部通过。
+  - `npm.cmd run dir:win` 与 `npm.cmd run dist:win` 成功构建 `release/win-unpacked/短视频采集助手.exe` 及 `release/短视频采集助手-1.3.0-Setup.exe`（文件版本 `1.3.0`，内嵌绿色图标与 `resources/mcp/server.cjs` `1.3.0` 已核验，旧版 `1.2.0` 安装包已清理）。
+  - 1280×914 离屏截图验收通过（主工作台与设置 4 分页均无横向/纵向溢出）。

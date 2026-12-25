@@ -10,11 +10,13 @@ import {
   FileText,
   FileVideo2,
   FolderOpen,
+  HardDrive,
   KeyRound,
   PauseCircle,
   PlayCircle,
   Plug,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   ShieldCheck,
@@ -29,6 +31,7 @@ import type {
   CopywritingEvent,
   DownloadOptions,
   DownloadTask,
+  LibrarySettingsInfo,
   ProfileCollectEvent,
   ProfileVideoItem,
   TranscriptionEvent,
@@ -43,6 +46,7 @@ const profileSample = "粘贴抖音或小红书复制的整段博主主页分享
 const copywritingSample = "粘贴短视频平台分享文案或链接（可一次粘贴多条，每行一个），例如：https://v.douyin.com/xxxx/";
 const videoOnlyOptions: DownloadOptions = { video: true, cover: false, music: false };
 type CloudConnectionState = "idle" | "checking" | "connected" | "failed";
+type SettingsTab = "library" | "auth" | "agent" | "about";
 
 export default function App() {
   const [input, setInput] = useState("");
@@ -103,7 +107,15 @@ export default function App() {
   const [weixinAuthLoggedIn, setWeixinAuthLoggedIn] = useState(false);
   const [weixinAuthOpening, setWeixinAuthOpening] = useState(false);
   const weixinAuthLoggedInRef = useRef(false);
-  const [agentSetupOpen, setAgentSetupOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("library");
+  const [librarySettings, setLibrarySettings] = useState<LibrarySettingsInfo | undefined>();
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryFeedback, setLibraryFeedback] = useState<{ tone: "idle" | "success" | "error"; message: string }>({
+    tone: "idle",
+    message: ""
+  });
   const [agentTarget, setAgentTarget] = useState<AgentTarget>("codex");
   const [agentInfo, setAgentInfo] = useState<AgentIntegrationInfo | undefined>();
   const [agentCustomPaths, setAgentCustomPaths] = useState<Partial<Record<AgentTarget, string>>>({});
@@ -115,7 +127,6 @@ export default function App() {
     message: ""
   });
   const [appVersion, setAppVersion] = useState("");
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | undefined>();
   const [updateCheckError, setUpdateCheckError] = useState("");
@@ -203,20 +214,25 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void window.shortVideoAssistant
-      .getAppInfo()
-      .then((info) => {
-        if (cancelled) {
-          return;
-        }
+    void Promise.all([
+      window.shortVideoAssistant.getAppInfo().catch(() => undefined),
+      window.shortVideoAssistant.getLibrarySettings().catch(() => undefined)
+    ]).then(([info, library]) => {
+      if (cancelled) {
+        return;
+      }
+      if (info?.version) {
         setAppVersion(info.version);
-        if (info.startupNotice) {
-          setNotice(info.startupNotice);
-        }
-      })
-      .catch(() => {
-        // Ignore version lookup failures.
-      });
+      }
+      if (library) {
+        setLibrarySettings(library);
+      }
+      if (info?.startupNotice) {
+        setNotice(info.startupNotice);
+      } else if (library?.fallbackWarning) {
+        setNotice(library.fallbackWarning);
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -235,12 +251,10 @@ export default function App() {
       if (event.key !== "Escape") {
         return;
       }
-      if (updateModalOpen) {
-        if (updateDownload.phase !== "downloading") {
-          setUpdateModalOpen(false);
+      if (settingsOpen) {
+        if (updateDownload.phase !== "downloading" && !agentApplying && !libraryBusy) {
+          setSettingsOpen(false);
         }
-      } else if (agentSetupOpen) {
-        setAgentSetupOpen(false);
       } else if (cloudSettingsOpen) {
         handleCloseCloudSettings();
       } else if (copywritingDone) {
@@ -252,9 +266,10 @@ export default function App() {
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
   }, [
-    updateModalOpen,
+    settingsOpen,
     updateDownload.phase,
-    agentSetupOpen,
+    agentApplying,
+    libraryBusy,
     cloudSettingsOpen,
     copywritingDone,
     profileListOpen,
@@ -560,6 +575,60 @@ export default function App() {
     }
   }
 
+  async function refreshLibrarySettings() {
+    setLibraryLoading(true);
+    try {
+      const info = await window.shortVideoAssistant.getLibrarySettings();
+      setLibrarySettings(info);
+    } catch (error) {
+      setLibraryFeedback({
+        tone: "error",
+        message: error instanceof Error ? error.message : "读取素材库位置失败"
+      });
+    } finally {
+      setLibraryLoading(false);
+    }
+  }
+
+  async function handleChooseLibraryRoot() {
+    setLibraryBusy(true);
+    setLibraryFeedback({ tone: "idle", message: "" });
+    try {
+      const updated = await window.shortVideoAssistant.chooseLibraryRoot();
+      if (!updated) {
+        return;
+      }
+      setLibrarySettings(updated);
+      const message = updated.isCustom
+        ? "已更新素材库默认位置，立即生效（原文件夹内已有素材不受影响）。"
+        : "已设置为系统默认素材库位置。";
+      setLibraryFeedback({ tone: "success", message });
+      setNotice(message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "更改素材库位置失败";
+      setLibraryFeedback({ tone: "error", message });
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
+  async function handleResetLibraryRoot() {
+    setLibraryBusy(true);
+    setLibraryFeedback({ tone: "idle", message: "" });
+    try {
+      const updated = await window.shortVideoAssistant.resetLibraryRoot();
+      setLibrarySettings(updated);
+      const message = "已恢复为系统默认素材库位置，原自定义文件夹里的已有素材不会被删除。";
+      setLibraryFeedback({ tone: "success", message });
+      setNotice(message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "恢复默认位置失败";
+      setLibraryFeedback({ tone: "error", message });
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
   async function refreshAgentIntegration(customPaths?: Partial<Record<AgentTarget, string>>) {
     setAgentLoading(true);
     try {
@@ -575,10 +644,34 @@ export default function App() {
     }
   }
 
-  async function handleOpenAgentSetup() {
-    setAgentSetupOpen(true);
+  async function handleOpenSettings(initialTab?: SettingsTab) {
+    const targetTab: SettingsTab = initialTab ?? (updateDownload.phase === "downloading" ? "about" : "library");
+    setSettingsTab(targetTab);
+    setSettingsOpen(true);
+    setLibraryFeedback({ tone: "idle", message: "" });
     setAgentFeedback({ tone: "idle", message: "" });
-    await refreshAgentIntegration(agentCustomPaths);
+    if (targetTab === "library") {
+      await refreshLibrarySettings();
+    } else if (targetTab === "agent") {
+      await refreshAgentIntegration(agentCustomPaths);
+    } else if (targetTab === "about" && !updateCheckResult && !updateChecking && updateDownload.phase !== "downloading") {
+      await runUpdateCheck();
+    }
+  }
+
+  async function handleSelectSettingsTab(tab: SettingsTab) {
+    setSettingsTab(tab);
+    if (tab === "library") {
+      setLibraryFeedback({ tone: "idle", message: "" });
+      await refreshLibrarySettings();
+    } else if (tab === "agent") {
+      setAgentFeedback({ tone: "idle", message: "" });
+      await refreshAgentIntegration(agentCustomPaths);
+    } else if (tab === "about") {
+      if (!updateCheckResult && !updateChecking && updateDownload.phase !== "downloading") {
+        await runUpdateCheck();
+      }
+    }
   }
 
   async function handlePickAgentConfigPath() {
@@ -644,13 +737,6 @@ export default function App() {
       setUpdateCheckError(error instanceof Error ? error.message : "检查更新失败，请检查网络后重试");
     } finally {
       setUpdateChecking(false);
-    }
-  }
-
-  async function handleOpenUpdateModal() {
-    setUpdateModalOpen(true);
-    if (updateDownload.phase !== "downloading") {
-      await runUpdateCheck();
     }
   }
 
@@ -1066,42 +1152,30 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button className="btn-secondary px-3.5" onClick={handleOpenDouyinAuth}>
-              <KeyRound size={16} />
-              抖音授权
-            </button>
             <button
               className="btn-secondary px-3.5"
-              disabled={weixinAuthOpening}
-              onClick={handleOpenWeixinAuth}
-              title={
-                weixinAuthLoggedIn
-                  ? "已登录腾讯元宝，可直接下载视频号视频；点击可管理登录"
-                  : "下载微信视频号前，请先点击登录腾讯元宝网页版"
-              }
+              title={librarySettings?.activeRoot ? `打开素材库：${librarySettings.activeRoot}` : "打开素材库"}
+              onClick={handleOpenLibrary}
             >
-              {weixinAuthOpening ? <RefreshCw className="animate-spin" size={16} /> : <KeyRound size={16} />}
-              <span>视频号授权</span>
-              {weixinAuthLoggedIn && <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="已授权" />}
-            </button>
-            <button className="btn-secondary px-3.5" onClick={handleOpenAgentSetup}>
-              <Plug size={16} />
-              智能体接入
-            </button>
-            <button className="btn-secondary px-3.5" onClick={handleOpenLibrary}>
               <FolderOpen size={16} />
               打开素材库
             </button>
-            <button className="btn-secondary px-3.5" onClick={handleOpenUpdateModal}>
+            <button
+              className="btn-secondary px-3.5"
+              title="素材库位置、平台授权、智能体接入与版本更新"
+              onClick={() => void handleOpenSettings()}
+            >
               {updateChecking || updateDownload.phase === "downloading" ? (
                 <RefreshCw className="animate-spin" size={16} />
               ) : (
-                <ArrowUpCircle size={16} />
+                <Settings2 size={16} />
               )}
-              <span>检查更新</span>
-              {updateCheckResult?.hasUpdate && (
+              <span>设置</span>
+              {updateCheckResult?.hasUpdate ? (
                 <span className="h-2 w-2 rounded-full bg-wechat-500" aria-label="发现新版本" />
-              )}
+              ) : librarySettings?.fallbackWarning ? (
+                <span className="h-2 w-2 rounded-full bg-amber-500" aria-label="自定义素材库暂不可用" />
+              ) : null}
             </button>
           </div>
         </div>
@@ -1536,351 +1610,604 @@ export default function App() {
           </div>
         </div>
       )}
-      {updateModalOpen && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && updateDownload.phase !== "downloading") {
-              setUpdateModalOpen(false);
-            }
-          }}
-        >
-          <div
-            className="w-full max-w-lg rounded-lg border border-black/5 bg-white p-5 shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="app-update-title"
-          >
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <h3 id="app-update-title" className="text-lg font-semibold">检查更新</h3>
-                <p className="mt-1 text-sm leading-5 text-slate-500">
-                  从 GitHub 官方发布页检查最新版本并下载安装包。
-                </p>
-              </div>
-              <button
-                className="icon-button shrink-0"
-                aria-label="关闭更新窗口"
-                disabled={updateDownload.phase === "downloading"}
-                onClick={() => setUpdateModalOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {updateChecking && (
-              <div className="mb-4 flex items-center gap-3 rounded-md border border-black/10 bg-slate-50 px-4 py-4 text-sm text-slate-600">
-                <RefreshCw className="shrink-0 animate-spin text-wechat-600" size={18} />
-                <span>正在连接 GitHub 检查最新版本...</span>
-              </div>
-            )}
-
-            {!updateChecking && updateCheckError && (
-              <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
-                {updateCheckError}
-              </div>
-            )}
-
-            {!updateChecking && !updateCheckError && updateCheckResult && !updateCheckResult.hasUpdate && (
-              <div className="mb-4 flex items-start gap-3 rounded-md border border-wechat-200 bg-wechat-50 px-4 py-3.5 text-sm text-wechat-800">
-                <CheckCircle2 className="mt-0.5 shrink-0 text-wechat-600" size={18} />
-                <div>
-                  <p className="font-medium">当前已是最新版本（v{updateCheckResult.currentVersion}）</p>
-                  <p className="mt-0.5 text-xs text-wechat-700">
-                    GitHub 最新发布版本为 v{updateCheckResult.latestVersion}，无需更新。
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {!updateChecking && updateCheckResult?.hasUpdate && (
-              <div className="mb-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-wechat-200 bg-wechat-50 px-3.5 py-2.5 text-sm">
-                  <span className="font-semibold text-wechat-800">
-                    发现新版本：v{updateCheckResult.currentVersion} → v{updateCheckResult.latestVersion}
-                  </span>
-                  {updateCheckResult.assetSize ? (
-                    <span className="text-xs text-wechat-700">
-                      安装包约 {(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} MB
-                    </span>
-                  ) : null}
-                </div>
-
-                {updateCheckResult.releaseNotes && (
-                  <div>
-                    <div className="mb-1 text-xs font-medium text-slate-600">更新说明</div>
-                    <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-black/10 bg-[#fafafa] p-3 text-xs leading-5 text-slate-700">
-                      {updateCheckResult.releaseNotes}
-                    </div>
-                  </div>
-                )}
-
-                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
-                    checked={updateAutoDeleteInstaller}
-                    disabled={updateInstalling}
-                    onChange={(event) => setUpdateAutoDeleteInstaller(event.target.checked)}
-                  />
-                  <span className="min-w-0 leading-5">
-                    <span className="font-medium text-slate-700">安装完成后自动删除安装包</span>
-                    <span className="mt-0.5 block text-slate-500">
-                      新版安装完成并启动后自动清理下载的安装包文件；若中途取消安装则保留安装包。
-                    </span>
-                  </span>
-                </label>
-
-                {(updateDownload.phase === "downloading" ||
-                  updateDownload.phase === "done" ||
-                  updateDownload.phase === "failed") && (
-                  <div className="rounded-md border border-black/10 bg-slate-50 p-3">
-                    <ProgressBar
-                      progress={updateDownload.progress}
-                      tone={updateDownload.phase === "failed" ? "error" : "normal"}
-                    />
-                    <p
-                      className={`mt-2 break-words text-xs leading-5 ${
-                        updateDownload.phase === "failed" ? "text-red-600" : "text-slate-600"
-                      }`}
-                    >
-                      {updateDownload.message}
-                    </p>
-                    {updateDownload.phase === "done" && updateDownload.filePath && (
-                      <p className="mt-1 break-all font-mono text-xs leading-5 text-slate-500">
-                        {updateDownload.filePath}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-end gap-2.5">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={updateInstalling}
-                onClick={handleOpenUpdateReleasePage}
-              >
-                <ExternalLink size={15} />
-                打开 GitHub 发布页
-              </button>
-
-              {!updateChecking && (!updateCheckResult || !updateCheckResult.hasUpdate) && (
-                <button type="button" className="btn-primary" onClick={runUpdateCheck}>
-                  <RefreshCw size={15} />
-                  重新检查
-                </button>
-              )}
-
-              {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase === "downloading" && (
-                <button type="button" className="btn-danger" onClick={handleCancelUpdateDownload}>
-                  <XCircle size={15} />
-                  取消下载
-                </button>
-              )}
-
-              {!updateChecking &&
-                updateCheckResult?.hasUpdate &&
-                updateDownload.phase !== "downloading" &&
-                updateDownload.phase !== "done" &&
-                updateCheckResult.downloadUrl && (
-                  <button type="button" className="btn-primary" onClick={handleDownloadUpdate}>
-                    <Download size={15} />
-                    下载新版安装包
-                  </button>
-                )}
-
-              {!updateChecking && updateDownload.phase === "done" && updateDownload.filePath && (
-                <>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={updateInstalling}
-                    onClick={handleShowUpdateInFolder}
-                  >
-                    <FolderOpen size={15} />
-                    打开文件夹
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={updateInstalling}
-                    onClick={handleInstallDownloadedUpdate}
-                  >
-                    {updateInstalling ? <RefreshCw className="animate-spin" size={15} /> : <ArrowUpCircle size={15} />}
-                    立即运行安装
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      {agentSetupOpen && (() => {
+      {settingsOpen && (() => {
         const activeTargetInfo = agentInfo?.targets[agentTarget];
+        const canCloseSettings = updateDownload.phase !== "downloading" && !agentApplying && !libraryBusy;
+        const canResetLibrary = Boolean(librarySettings?.isCustom || librarySettings?.customRoot);
+        const navItems: Array<{
+          id: SettingsTab;
+          label: string;
+          icon: typeof HardDrive;
+          dotTone?: "green" | "amber";
+        }> = [
+          {
+            id: "library",
+            label: "存储与素材库",
+            icon: HardDrive,
+            dotTone: librarySettings?.fallbackWarning ? "amber" : undefined
+          },
+          {
+            id: "auth",
+            label: "平台授权",
+            icon: KeyRound
+          },
+          {
+            id: "agent",
+            label: "智能体接入",
+            icon: Plug
+          },
+          {
+            id: "about",
+            label: "关于与更新",
+            icon: ArrowUpCircle,
+            dotTone: updateCheckResult?.hasUpdate ? "green" : undefined
+          }
+        ];
+
         return (
           <div
             className="modal-backdrop"
             onMouseDown={(event) => {
-              if (event.target === event.currentTarget && !agentApplying) {
-                setAgentSetupOpen(false);
+              if (event.target === event.currentTarget && canCloseSettings) {
+                setSettingsOpen(false);
               }
             }}
           >
             <div
-              className="w-full max-w-xl rounded-lg border border-black/5 bg-white p-5 shadow-2xl"
+              className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-black/5 bg-white shadow-2xl"
               role="dialog"
               aria-modal="true"
-              aria-labelledby="agent-setup-title"
+              aria-labelledby="settings-modal-title"
             >
-              <div className="mb-4 flex items-start justify-between gap-4">
+              <div className="flex items-start justify-between gap-4 border-b border-black/5 px-5 py-4">
                 <div>
-                  <h3 id="agent-setup-title" className="text-lg font-semibold">桌面智能体接入（MCP）</h3>
-                  <p className="mt-1 text-sm leading-5 text-slate-500">
-                    自动识别本机安装路径，支持无损写入配置（保留原有其他 MCP 并生成 .bak 备份），写入后重启智能体即可直接发链接调用。
+                  <h3 id="settings-modal-title" className="text-lg font-semibold">设置</h3>
+                  <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                    管理素材库保存位置、平台账号授权、智能体接入与软件更新
                   </p>
                 </div>
                 <button
+                  type="button"
                   className="icon-button shrink-0"
-                  aria-label="关闭窗口"
-                  disabled={agentApplying}
-                  onClick={() => setAgentSetupOpen(false)}
+                  aria-label="关闭设置窗口"
+                  disabled={!canCloseSettings}
+                  onClick={() => setSettingsOpen(false)}
                 >
                   <X size={16} />
                 </button>
               </div>
 
-              <div className="mb-4 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
-                <button
-                  type="button"
-                  className={`rounded px-3 py-2 text-sm font-medium transition ${
-                    agentTarget === "codex"
-                      ? "bg-white text-wechat-700 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                  onClick={() => {
-                    setAgentTarget("codex");
-                    setAgentFeedback({ tone: "idle", message: "" });
-                  }}
+              <div className="flex min-h-[450px] flex-1 overflow-hidden">
+                <nav
+                  className="w-44 shrink-0 space-y-1 border-r border-black/5 bg-[#fafafa] p-3"
+                  role="tablist"
+                  aria-orientation="vertical"
+                  aria-label="设置分类"
                 >
-                  Codex
-                </button>
-                <button
-                  type="button"
-                  className={`rounded px-3 py-2 text-sm font-medium transition ${
-                    agentTarget === "antigravity"
-                      ? "bg-white text-wechat-700 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                  onClick={() => {
-                    setAgentTarget("antigravity");
-                    setAgentFeedback({ tone: "idle", message: "" });
-                  }}
-                >
-                  Antigravity
-                </button>
-              </div>
+                  {navItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = settingsTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-wechat-200 ${
+                          active
+                            ? "bg-wechat-50 font-semibold text-wechat-700"
+                            : "font-medium text-slate-600 hover:bg-white hover:text-slate-900"
+                        }`}
+                        onClick={() => void handleSelectSettingsTab(item.id)}
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Icon size={16} className="shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.dotTone && (
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              item.dotTone === "amber" ? "bg-amber-500" : "bg-wechat-500"
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
 
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  {activeTargetInfo?.configured ? (
-                    <>
-                      <CheckCircle2 size={14} className="text-wechat-600" />
-                      <span className="text-wechat-700">当前配置已接入</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle size={14} className="text-slate-400" />
-                      <span>尚未写入配置</span>
-                    </>
+                <div className="min-w-0 flex-1 overflow-y-auto p-5" role="tabpanel">
+                  {settingsTab === "library" && (
+                    <div className="space-y-4">
+                      <div>
+                        <h4 className="text-base font-semibold text-slate-900">素材库默认位置</h4>
+                        <p className="mt-1 text-sm leading-5 text-slate-500">
+                          下载的视频、博主主页作品文件夹及文案提取结果都会保存到这里，修改后立即生效，无需重启软件。
+                        </p>
+                      </div>
+
+                      <div className="space-y-3 rounded-md border border-black/10 bg-slate-50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-slate-700">当前生效位置</span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              librarySettings?.isCustom
+                                ? "bg-wechat-50 text-wechat-700"
+                                : "border border-black/10 bg-white text-slate-500"
+                            }`}
+                          >
+                            {librarySettings?.isCustom ? "自定义位置" : "默认位置"}
+                          </span>
+                        </div>
+
+                        <div className="break-all rounded-md border border-black/10 bg-white px-3 py-2 font-mono text-xs leading-5 text-slate-700">
+                          {libraryLoading ? "正在读取素材库位置..." : librarySettings?.activeRoot || "-"}
+                        </div>
+
+                        {librarySettings?.videosDir && (
+                          <p className="break-all text-xs leading-5 text-slate-500">
+                            视频与文案保存目录：<span className="font-mono text-slate-600">{librarySettings.videosDir}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      {librarySettings?.fallbackWarning && (
+                        <div className="flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-800">
+                          <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                          <span className="min-w-0 break-words">{librarySettings.fallbackWarning}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={libraryLoading || libraryBusy}
+                          onClick={handleChooseLibraryRoot}
+                        >
+                          {libraryBusy ? <RefreshCw className="animate-spin" size={15} /> : <FolderOpen size={15} />}
+                          更改位置
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={libraryLoading || libraryBusy || !canResetLibrary}
+                          onClick={handleResetLibraryRoot}
+                        >
+                          <RotateCcw size={15} />
+                          恢复默认
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={libraryLoading || libraryBusy}
+                          onClick={handleOpenLibrary}
+                        >
+                          <ExternalLink size={15} />
+                          打开当前目录
+                        </button>
+                      </div>
+
+                      {libraryFeedback.message && (
+                        <div
+                          aria-live="polite"
+                          className={`rounded-md px-3.5 py-2.5 text-xs leading-5 ${
+                            libraryFeedback.tone === "success"
+                              ? "bg-wechat-50 text-wechat-700"
+                              : libraryFeedback.tone === "error"
+                                ? "border border-red-200 bg-red-50 text-red-700"
+                                : "bg-slate-50 text-slate-600"
+                          }`}
+                        >
+                          {libraryFeedback.message}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 rounded-md border border-black/5 bg-[#fafafa] px-3.5 py-3 text-xs leading-5 text-slate-500">
+                        <p>• 更改位置仅作用于后续新下载和提取的内容，原文件夹里已有的视频和文本不会被移动或删除。</p>
+                        <p className="break-all">
+                          • 系统默认位置：<span className="font-mono text-slate-600">{librarySettings?.defaultRoot || "-"}</span>
+                        </p>
+                      </div>
+                    </div>
                   )}
-                </span>
-                <span className="text-slate-500">
-                  运行内核：
-                  {agentInfo?.runtimeMode === "bundled-electron" ? "内置免 Node 模式" : "本机 Node.js"}
-                </span>
-              </div>
 
-              <div className="mb-3">
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-slate-700">
-                    目标配置文件（如放在自定义位置可手动修改）
-                  </label>
-                  <button
-                    type="button"
-                    className="text-xs font-medium text-wechat-600 transition hover:text-wechat-700 disabled:text-slate-300"
-                    disabled={agentLoading || agentApplying}
-                    onClick={handlePickAgentConfigPath}
-                  >
-                    选择其他路径
-                  </button>
+                  {settingsTab === "auth" && (
+                    <div className="space-y-4">
+                      <div>
+                        <h4 className="text-base font-semibold text-slate-900">平台账号授权</h4>
+                        <p className="mt-1 text-sm leading-5 text-slate-500">
+                          登录会话仅保存在本机软件独立目录，用于读取抖音博主主页与解析微信视频号视频。
+                        </p>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-4 rounded-md border border-black/10 bg-slate-50 p-4">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-800">抖音授权</div>
+                            <p className="mt-1 text-xs leading-5 text-slate-500">
+                              打开内置浏览器登录抖音网页版，用于读取博主主页全部作品以及提升受限作品解析成功率。
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary shrink-0 px-3.5"
+                            onClick={handleOpenDouyinAuth}
+                          >
+                            <KeyRound size={15} />
+                            打开抖音授权
+                          </button>
+                        </div>
+
+                        <div className="flex items-start justify-between gap-4 rounded-md border border-black/10 bg-slate-50 p-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-slate-800">微信视频号授权（腾讯元宝）</span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                  weixinAuthLoggedIn
+                                    ? "bg-wechat-50 text-wechat-700"
+                                    : "border border-black/10 bg-white text-slate-500"
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    weixinAuthLoggedIn ? "bg-wechat-500" : "bg-slate-300"
+                                  }`}
+                                />
+                                {weixinAuthLoggedIn ? "已授权" : "未授权"}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs leading-5 text-slate-500">
+                              下载微信视频号链接前，请先在弹出的腾讯元宝网页版完成微信登录；登录成功后关闭窗口即可使用。
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className={`${weixinAuthLoggedIn ? "btn-secondary" : "btn-primary"} shrink-0 px-3.5`}
+                            disabled={weixinAuthOpening}
+                            onClick={handleOpenWeixinAuth}
+                          >
+                            {weixinAuthOpening ? <RefreshCw className="animate-spin" size={15} /> : <KeyRound size={15} />}
+                            {weixinAuthLoggedIn ? "管理授权" : "去授权登录"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-md border border-black/5 bg-[#fafafa] px-3.5 py-3 text-xs leading-5 text-slate-500">
+                        小红书与 TikTok 默认可直接粘贴公开链接下载；如遇到平台访问验证，建议先在本机常用浏览器正常访问后再试。
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsTab === "agent" && (
+                    <div>
+                      <div className="mb-4">
+                        <h4 className="text-base font-semibold text-slate-900">桌面智能体接入（MCP）</h4>
+                        <p className="mt-1 text-sm leading-5 text-slate-500">
+                          自动识别本机安装路径，无损写入配置（保留原有其他 MCP 并生成 .bak 备份），重启智能体后即可发链接调用。
+                        </p>
+                      </div>
+
+                      <div className="mb-3 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
+                        <button
+                          type="button"
+                          className={`rounded px-3 py-2 text-sm font-medium transition ${
+                            agentTarget === "codex"
+                              ? "bg-white text-wechat-700 shadow-sm"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                          onClick={() => {
+                            setAgentTarget("codex");
+                            setAgentFeedback({ tone: "idle", message: "" });
+                          }}
+                        >
+                          Codex
+                        </button>
+                        <button
+                          type="button"
+                          className={`rounded px-3 py-2 text-sm font-medium transition ${
+                            agentTarget === "antigravity"
+                              ? "bg-white text-wechat-700 shadow-sm"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                          onClick={() => {
+                            setAgentTarget("antigravity");
+                            setAgentFeedback({ tone: "idle", message: "" });
+                          }}
+                        >
+                          Antigravity
+                        </button>
+                      </div>
+
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          {activeTargetInfo?.configured ? (
+                            <>
+                              <CheckCircle2 size={14} className="text-wechat-600" />
+                              <span className="text-wechat-700">当前配置已接入</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertCircle size={14} className="text-slate-400" />
+                              <span>尚未写入配置</span>
+                            </>
+                          )}
+                        </span>
+                        <span className="text-slate-500">
+                          运行内核：
+                          {agentInfo?.runtimeMode === "bundled-electron" ? "内置免 Node 模式" : "本机 Node.js"}
+                        </span>
+                      </div>
+
+                      <div className="mb-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label className="text-xs font-medium text-slate-700">
+                            目标配置文件（如放在自定义位置可手动修改）
+                          </label>
+                          <button
+                            type="button"
+                            className="text-xs font-medium text-wechat-600 transition hover:text-wechat-700 disabled:text-slate-300"
+                            disabled={agentLoading || agentApplying}
+                            onClick={handlePickAgentConfigPath}
+                          >
+                            选择其他路径
+                          </button>
+                        </div>
+                        <div className="break-all rounded-md border border-black/10 bg-[#fafafa] px-3 py-2 font-mono text-xs leading-5 text-slate-700">
+                          {agentLoading ? "正在探测本机路径..." : activeTargetInfo?.configPath || "-"}
+                        </div>
+                      </div>
+
+                      <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
+                          checked={agentInstallSkill}
+                          disabled={agentApplying}
+                          onChange={(event) => setAgentInstallSkill(event.target.checked)}
+                        />
+                        <span className="min-w-0 leading-5">
+                          <span className="font-medium text-slate-700">同步写入智能体使用说明（SKILL.md）</span>
+                          <span className="mt-0.5 block break-all text-slate-500">
+                            将额外写入：{activeTargetInfo?.skillPath || "-"}
+                          </span>
+                        </span>
+                      </label>
+
+                      <div className="mb-3">
+                        <div className="mb-1 text-xs font-medium text-slate-700">
+                          将写入的本机配置片段（其他工具如 Cursor / Claude Desktop 也可复制参考）
+                        </div>
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-md border border-black/10 bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100">
+                          {activeTargetInfo?.snippet || ""}
+                        </pre>
+                      </div>
+
+                      {agentFeedback.message && (
+                        <div
+                          aria-live="polite"
+                          className={`mb-3 rounded-md px-3 py-2 text-xs leading-5 ${
+                            agentFeedback.tone === "success"
+                              ? "bg-wechat-50 text-wechat-700"
+                              : agentFeedback.tone === "error"
+                                ? "bg-red-50 text-red-600"
+                                : "bg-slate-50 text-slate-600"
+                          }`}
+                        >
+                          {agentFeedback.message}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2.5">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={agentLoading || agentApplying || !activeTargetInfo?.snippet}
+                          onClick={handleCopyAgentSnippet}
+                        >
+                          <Copy size={15} />
+                          复制配置
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={agentLoading || agentApplying || !activeTargetInfo}
+                          onClick={handleApplyAgentIntegration}
+                        >
+                          {agentApplying ? <RefreshCw className="animate-spin" size={16} /> : <Plug size={16} />}
+                          {activeTargetInfo?.configured ? "更新配置" : "一键写入配置"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsTab === "about" && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-black/10 bg-slate-50 p-3.5">
+                        <div className="flex items-center gap-3">
+                          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-wechat-500 text-white">
+                            <Download size={18} />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-semibold text-slate-900">短视频采集助手</span>
+                              {appVersion && (
+                                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-black/5">
+                                  v{appVersion}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs text-slate-500">GNU GPL-3.0 开源协议 · GitHub 官方版本检测</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-secondary h-9 px-3 text-xs"
+                          disabled={updateInstalling}
+                          onClick={handleOpenUpdateReleasePage}
+                        >
+                          <ExternalLink size={14} />
+                          GitHub 发布页
+                        </button>
+                      </div>
+
+                      {updateChecking && (
+                        <div className="flex items-center gap-3 rounded-md border border-black/10 bg-slate-50 px-4 py-4 text-sm text-slate-600">
+                          <RefreshCw className="shrink-0 animate-spin text-wechat-600" size={18} />
+                          <span>正在连接 GitHub 检查最新版本...</span>
+                        </div>
+                      )}
+
+                      {!updateChecking && updateCheckError && (
+                        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
+                          {updateCheckError}
+                        </div>
+                      )}
+
+                      {!updateChecking && !updateCheckError && updateCheckResult && !updateCheckResult.hasUpdate && (
+                        <div className="flex items-start gap-3 rounded-md border border-wechat-200 bg-wechat-50 px-4 py-3.5 text-sm text-wechat-800">
+                          <CheckCircle2 className="mt-0.5 shrink-0 text-wechat-600" size={18} />
+                          <div>
+                            <p className="font-medium">当前已是最新版本（v{updateCheckResult.currentVersion}）</p>
+                            <p className="mt-0.5 text-xs text-wechat-700">
+                              GitHub 最新发布版本为 v{updateCheckResult.latestVersion}，无需更新。
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {!updateChecking && updateCheckResult?.hasUpdate && (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-wechat-200 bg-wechat-50 px-3.5 py-2.5 text-sm">
+                            <span className="font-semibold text-wechat-800">
+                              发现新版本：v{updateCheckResult.currentVersion} → v{updateCheckResult.latestVersion}
+                            </span>
+                            {updateCheckResult.assetSize ? (
+                              <span className="text-xs text-wechat-700">
+                                安装包约 {(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} MB
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {updateCheckResult.releaseNotes && (
+                            <div>
+                              <div className="mb-1 text-xs font-medium text-slate-600">更新说明</div>
+                              <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-black/10 bg-[#fafafa] p-3 text-xs leading-5 text-slate-700">
+                                {updateCheckResult.releaseNotes}
+                              </div>
+                            </div>
+                          )}
+
+                          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
+                              checked={updateAutoDeleteInstaller}
+                              disabled={updateInstalling}
+                              onChange={(event) => setUpdateAutoDeleteInstaller(event.target.checked)}
+                            />
+                            <span className="min-w-0 leading-5">
+                              <span className="font-medium text-slate-700">安装完成后自动删除安装包</span>
+                              <span className="mt-0.5 block text-slate-500">
+                                新版安装完成并启动后自动清理下载的安装包文件；若中途取消安装则保留安装包。
+                              </span>
+                            </span>
+                          </label>
+
+                          {(updateDownload.phase === "downloading" ||
+                            updateDownload.phase === "done" ||
+                            updateDownload.phase === "failed") && (
+                            <div className="rounded-md border border-black/10 bg-slate-50 p-3">
+                              <ProgressBar
+                                progress={updateDownload.progress}
+                                tone={updateDownload.phase === "failed" ? "error" : "normal"}
+                              />
+                              <p
+                                className={`mt-2 break-words text-xs leading-5 ${
+                                  updateDownload.phase === "failed" ? "text-red-600" : "text-slate-600"
+                                }`}
+                              >
+                                {updateDownload.message}
+                              </p>
+                              {updateDownload.phase === "done" && updateDownload.filePath && (
+                                <p className="mt-1 break-all font-mono text-xs leading-5 text-slate-500">
+                                  {updateDownload.filePath}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                        {!updateChecking && (!updateCheckResult || !updateCheckResult.hasUpdate) && (
+                          <button type="button" className="btn-primary" onClick={runUpdateCheck}>
+                            <RefreshCw size={15} />
+                            {updateCheckResult ? "重新检查" : "检查更新"}
+                          </button>
+                        )}
+
+                        {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase !== "downloading" && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={updateInstalling}
+                            onClick={runUpdateCheck}
+                          >
+                            <RefreshCw size={15} />
+                            重新检查
+                          </button>
+                        )}
+
+                        {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase === "downloading" && (
+                          <button type="button" className="btn-danger" onClick={handleCancelUpdateDownload}>
+                            <XCircle size={15} />
+                            取消下载
+                          </button>
+                        )}
+
+                        {!updateChecking &&
+                          updateCheckResult?.hasUpdate &&
+                          updateDownload.phase !== "downloading" &&
+                          updateDownload.phase !== "done" &&
+                          updateCheckResult.downloadUrl && (
+                            <button type="button" className="btn-primary" onClick={handleDownloadUpdate}>
+                              <Download size={15} />
+                              下载新版安装包
+                            </button>
+                          )}
+
+                        {!updateChecking && updateDownload.phase === "done" && updateDownload.filePath && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={updateInstalling}
+                              onClick={handleShowUpdateInFolder}
+                            >
+                              <FolderOpen size={15} />
+                              打开文件夹
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              disabled={updateInstalling}
+                              onClick={handleInstallDownloadedUpdate}
+                            >
+                              {updateInstalling ? (
+                                <RefreshCw className="animate-spin" size={15} />
+                              ) : (
+                                <ArrowUpCircle size={15} />
+                              )}
+                              立即运行安装
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="break-all rounded-md border border-black/10 bg-[#fafafa] px-3 py-2 font-mono text-xs leading-5 text-slate-700">
-                  {agentLoading ? "正在探测本机路径..." : activeTargetInfo?.configPath || "-"}
-                </div>
-              </div>
-
-              <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-black/10 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-wechat-500"
-                  checked={agentInstallSkill}
-                  disabled={agentApplying}
-                  onChange={(event) => setAgentInstallSkill(event.target.checked)}
-                />
-                <span className="min-w-0 leading-5">
-                  <span className="font-medium text-slate-700">同步写入智能体使用说明（SKILL.md）</span>
-                  <span className="mt-0.5 block break-all text-slate-500">
-                    将额外写入：{activeTargetInfo?.skillPath || "-"}
-                  </span>
-                </span>
-              </label>
-
-              <div className="mb-3">
-                <div className="mb-1 text-xs font-medium text-slate-700">
-                  将写入的本机配置片段（其他工具如 Cursor / Claude Desktop 也可复制参考）
-                </div>
-                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-md border border-black/10 bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100">
-                  {activeTargetInfo?.snippet || ""}
-                </pre>
-              </div>
-
-              {agentFeedback.message && (
-                <div
-                  aria-live="polite"
-                  className={`mb-4 rounded-md px-3 py-2 text-xs leading-5 ${
-                    agentFeedback.tone === "success"
-                      ? "bg-wechat-50 text-wechat-700"
-                      : agentFeedback.tone === "error"
-                        ? "bg-red-50 text-red-600"
-                        : "bg-slate-50 text-slate-600"
-                  }`}
-                >
-                  {agentFeedback.message}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={agentLoading || agentApplying || !activeTargetInfo?.snippet}
-                  onClick={handleCopyAgentSnippet}
-                >
-                  <Copy size={15} />
-                  复制配置
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={agentLoading || agentApplying || !activeTargetInfo}
-                  onClick={handleApplyAgentIntegration}
-                >
-                  {agentApplying ? <RefreshCw className="animate-spin" size={16} /> : <Plug size={16} />}
-                  {activeTargetInfo?.configured ? "更新配置" : "一键写入配置"}
-                </button>
               </div>
             </div>
           </div>

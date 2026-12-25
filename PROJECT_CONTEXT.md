@@ -1,7 +1,7 @@
 # PROJECT CONTEXT
 
-> 最后核对：2026-12-21  
-> 当前源码版本：`1.2.0`  
+> 最后核对：2026-12-24  
+> 当前源码版本：`1.3.0`  
 > 当前产品名：短视频采集助手  
 > 当前主要交付平台：Windows 10/11 x64
 
@@ -38,6 +38,7 @@
 | 微信视频号下载 | 已实现 | 借道腾讯元宝网页端隔离分区登录态（`persist:yuanbao-auth`），优先 H.264 MP4 直链。 |
 | 桌面智能体调用（MCP / Codex） | 已实现（1.1.0+） | 内置仅限本机 `127.0.0.1` + 随机 Bearer Token 的桥接服务、零依赖 `mcp/server.cjs` 与「智能体接入」一键配置弹窗（含免 Node.js 自动兜底）。 |
 | 检查更新与自动清理 | 已实现（1.2.0） | 一键检查 GitHub Latest Release，支持软件内带进度条流式下载（仅允许 GitHub HTTPS 域名）、一键启动安装并在新版首次启动后自动删除安装包。 |
+| 自定义素材库位置与统一设置中心 | 已实现（1.3.0） | 顶部栏精简为「打开素材库」与「设置」，设置弹窗内分 4 个二级菜单（存储与素材库 / 平台授权 / 智能体接入 / 关于与更新）；支持自定义素材库默认位置、写权限探针校验、立即生效、磁盘不可用时自动安全回退默认目录，且绝不删除旧目录已有素材。 |
 | 历史记录 / SQLite | 当前未启用 | 现有源码没有数据库模块，也没有历史记录界面。 |
 
 ## 4. 当前实现状态
@@ -127,7 +128,8 @@
 | `src/main/cloud-asr.ts` | 豆包任务提交、轮询、错误解析、分句时间戳提取 | 直接调用火山引擎 HTTPS API |
 | `src/main/secure-settings.ts` | API Key 加密保存、读取和清除 | Electron safeStorage |
 | `src/main/native-tools.ts` | 按操作系统与 CPU 架构寻找 vendor 原生工具 | 为下载和转写提供路径 |
-| `src/main/paths.ts` | 素材库创建、旧目录迁移、文件名清理 | 使用 Electron 系统路径 |
+| `src/main/app-settings.ts` | 非敏感应用配置读写（`app-settings.json`，如自定义素材库根目录），与安全加密存储严格隔离 | Electron userData |
+| `src/main/paths.ts` | 素材库位置解析（支持自定义路径、写权限校验、回退默认与旧目录迁移）、文件名清理 | 调用 app-settings 与 Electron 系统路径 |
 | `src/preload/preload.ts` | 向界面暴露白名单 API，隔离 Node 能力 | 对应 main.ts 的 IPC 频道 |
 | `src/shared/types.ts` | 平台、任务、进度、转写和 IPC 类型契约 | 主进程、preload、renderer 共用 |
 | `src/renderer/App.tsx` | 四模块工作台、弹窗、状态聚合、用户操作 | 只通过 preload API 访问主进程 |
@@ -235,7 +237,8 @@
 
 | 数据 | 默认位置 | 说明 |
 | --- | --- | --- |
-| 素材库 | `%USERPROFILE%\Videos\短视频采集助手` | 视频在 `videos` 子目录；按博主/文案提取任务继续分目录。 |
+| 素材库 | `%USERPROFILE%\Videos\短视频采集助手`（支持自定义） | 视频在 `videos` 子目录；按博主/文案提取任务继续分目录；自定义路径保存在 `app-settings.json`。 |
+| 常规软件设置 | `%APPDATA%\短视频采集助手\app-settings.json` | 仅保存非敏感偏好设置（如 `libraryRoot`），不含任何 API Key 或 Cookie。 |
 | API Key | `%APPDATA%\短视频采集助手\cloud-asr-key.enc` | 位置由 `app.getPath("userData")` 决定，内容经系统安全存储加密。 |
 | 浏览器授权 Cookie 导出 | 用户数据目录下 `browser-auth-cookies.txt` | Netscape 文本格式，供 yt-dlp 使用；当前不是加密文件。 |
 | 主页采集日志 | 用户数据目录下 `logs/profile-collect-*.jsonl` | 自动保留最近 20 份。 |

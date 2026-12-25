@@ -439,7 +439,7 @@ function friendlyYtDlpError(
       return "TikTok 要求登录授权。请先用 Edge 或 Chrome 打开 tiktok.com 并登录，然后关闭浏览器后重试。";
     }
     if (sessionCookies) {
-      return "软件内授权已过期或不足。请点“抖音授权”，在打开的窗口里访问或登录抖音后再重试。";
+      return "软件内授权已过期或不足。请点击右上角「设置」→「平台授权」→「抖音授权」，在打开的窗口里访问或登录抖音后再重试。";
     }
     return "抖音要求浏览器授权。请先用 Edge 或 Chrome 打开一次 douyin.com，必要时登录后再重试。";
   }

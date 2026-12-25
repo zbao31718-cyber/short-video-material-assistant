@@ -134,7 +134,7 @@ export class DownloadManager {
 
     const folderName = `文案提取-${formatTimestamp(new Date())}`;
     const outputSubfolder = safeFileBase(folderName);
-    const folderPath = path.join(this.library.videos, outputSubfolder);
+    const folderPath = path.join(this.getLibraryInfo().videos, outputSubfolder);
     const tasks = urls.map((url) => this.createQueuedTask(url));
     let completed = 0;
     let failed = 0;
@@ -440,7 +440,8 @@ export class DownloadManager {
     const titledBase = fileNamePrefix ? `${safeFileBase(fileNamePrefix)} ${parsed.title}` : parsed.title;
     const base = `${safeFileBase(titledBase)}-${parsed.id}`;
     const ext = type === "video" ? "mp4" : extensionFromUrl(url, type);
-    const rootFolder = type === "video" ? this.library.videos : type === "cover" ? this.library.covers : this.library.music;
+    const library = this.getLibraryInfo();
+    const rootFolder = type === "video" ? library.videos : type === "cover" ? library.covers : library.music;
     const folder = outputSubfolder ? path.join(rootFolder, safeFileBase(outputSubfolder)) : rootFolder;
     return path.join(folder, `${base}.${ext}`);
   }

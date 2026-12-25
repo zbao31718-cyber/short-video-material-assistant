@@ -95,7 +95,7 @@ export async function parseWeixinSphShare(sourceUrl: string, resolvedUrl?: strin
   const shareUrl = `https://weixin.qq.com/sph/${shortId}`;
   const { cookieHeader, hyUser, hyToken } = await readYuanbaoAuthCookies();
   if (!hyUser || !hyToken) {
-    throw new Error("下载视频号视频需要先点击右上角「视频号授权」，登录腾讯元宝后再试");
+    throw new Error("下载视频号视频需要先点击右上角「设置」→「平台授权」完成「视频号授权」（登录腾讯元宝）后再试");
   }
 
   const publicFeed = await fetchPublicFeed(shortId).catch(() => undefined);
@@ -251,13 +251,13 @@ async function fetchYuanbaoCredentials(
   );
 
   if (response.status === 401 || response.status === 403) {
-    throw new Error("视频号授权已失效或过期，请点击右上角「视频号授权」重新登录腾讯元宝后再试");
+    throw new Error("视频号授权已失效或过期，请点击右上角「设置」→「平台授权」重新完成「视频号授权」（登录腾讯元宝）后再试");
   }
 
   const parsed = response.body;
   const errCode = String(parsed?.error?.code ?? parsed?.code ?? "");
   if (AUTH_ERROR_CODES.has(errCode)) {
-    throw new Error("视频号授权已失效或过期，请点击右上角「视频号授权」重新登录腾讯元宝后再试");
+    throw new Error("视频号授权已失效或过期，请点击右上角「设置」→「平台授权」重新完成「视频号授权」（登录腾讯元宝）后再试");
   }
 
   if (response.status < 200 || response.status >= 300) {

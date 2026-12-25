@@ -1,7 +1,7 @@
 {
   "name": "short-video-material-assistant",
   "productName": "短视频采集助手",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "短视频素材采集与视频转文字桌面工具。",
   "author": "短视频采集助手",
   "main": "dist/main/main/main.js",

@@ -192,6 +192,15 @@ export interface LibraryInfo {
   music: string;
 }
 
+export interface LibrarySettingsInfo {
+  activeRoot: string;
+  videosDir: string;
+  defaultRoot: string;
+  customRoot?: string;
+  isCustom: boolean;
+  fallbackWarning?: string;
+}
+
 export interface AppApi {
   startBatch: (
     text: string,
@@ -203,6 +212,9 @@ export interface AppApi {
   pauseDownloads: () => Promise<void>;
   resumeDownloads: () => Promise<void>;
   openLibrary: () => Promise<void>;
+  getLibrarySettings: () => Promise<LibrarySettingsInfo>;
+  chooseLibraryRoot: () => Promise<LibrarySettingsInfo | undefined>;
+  resetLibraryRoot: () => Promise<LibrarySettingsInfo>;
   openDouyinAuth: () => Promise<void>;
   openWeixinAuth: () => Promise<void>;
   getWeixinAuthStatus: () => Promise<WeixinAuthStatus>;

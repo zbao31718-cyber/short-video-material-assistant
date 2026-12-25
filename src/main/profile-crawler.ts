@@ -214,7 +214,7 @@ export async function collectProfileVideoLinks(
       const loggedIn = await hasDouyinLoginSession(win);
       logger.write("login-check", { platform: activePlatform, loggedIn });
       if (!loggedIn) {
-        throw new Error("检测到当前抖音账号未登录。请先点击右上角「抖音授权」完成登录后，再读取博主主页作品。");
+        throw new Error("检测到当前抖音账号未登录。请先点击右上角「设置」→「平台授权」完成「抖音授权」后，再读取博主主页作品。");
       }
     } else {
       logger.write("login-check", { platform: activePlatform, skipped: true });
