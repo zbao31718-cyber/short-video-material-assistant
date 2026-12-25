@@ -62,6 +62,9 @@ export interface AppMetaInfo {
   startupNotice?: string;
 }
 
+export type UpdateDownloadChannel = "mirror" | "github";
+export type UpdatePackageKind = "patch" | "full";
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -73,13 +76,33 @@ export interface UpdateCheckResult {
   assetName?: string;
   assetSize?: number;
   downloadUrl?: string;
+  assetSha256?: string;
+  patchAssetName?: string;
+  patchAssetSize?: number;
+  patchDownloadUrl?: string;
+  patchSha256?: string;
+  recommendedKind?: UpdatePackageKind;
+  downloadChannel: UpdateDownloadChannel;
+}
+
+export interface UpdateDownloadRequest {
+  downloadUrl: string;
+  suggestedFileName?: string;
+  expectedSha256?: string;
+  channel?: UpdateDownloadChannel;
+  packageKind?: UpdatePackageKind;
 }
 
 export interface UpdateDownloadEvent {
-  phase: "idle" | "downloading" | "done" | "cancelled" | "failed";
+  phase: "idle" | "downloading" | "verifying" | "done" | "cancelled" | "failed";
   progress: number;
   downloadedBytes: number;
   totalBytes: number;
+  speedBytesPerSec?: number;
+  etaSeconds?: number;
+  threads?: number;
+  channelLabel?: string;
+  packageKind?: UpdatePackageKind;
   filePath?: string;
   message: string;
 }
@@ -236,10 +259,17 @@ export interface AppApi {
     installSkill?: boolean
   ) => Promise<AgentIntegrationApplyResult>;
   getAppInfo: () => Promise<AppMetaInfo>;
+  getUpdateDownloadChannel: () => Promise<UpdateDownloadChannel>;
+  setUpdateDownloadChannel: (channel: UpdateDownloadChannel) => Promise<UpdateDownloadChannel>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
-  downloadUpdate: (downloadUrl: string, suggestedFileName?: string) => Promise<string>;
+  downloadUpdate: (request: UpdateDownloadRequest) => Promise<string>;
   cancelUpdateDownload: () => Promise<void>;
-  openDownloadedUpdate: (filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) => Promise<void>;
+  openDownloadedUpdate: (
+    filePath: string,
+    targetVersion?: string,
+    autoDeleteAfterInstall?: boolean,
+    packageKind?: UpdatePackageKind
+  ) => Promise<void>;
   showUpdateInFolder: (filePath: string) => Promise<void>;
   openUpdateReleasePage: (releaseUrl?: string) => Promise<void>;
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => () => void;

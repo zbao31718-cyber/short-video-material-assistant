@@ -6,7 +6,18 @@ import { TranscriptionManager } from "./transcription-manager.js";
 import { ensureLibrary, getLibrarySettingsInfo, resetLibraryRoot, safeFileBase, updateLibraryRoot } from "./paths.js";
 import { extractShareUrls } from "./parsers.js";
 import { ACCEPT_LANGUAGE, applyBrowserIdentity, configureDefaultBrowserSession, getChromeUserAgent } from "./browser-env.js";
-import type { AgentTarget, CloudAsrOptions, CopywritingEvent, CopywritingOptions, CopywritingResult, DownloadOptions, TranscriptionMode } from "../shared/types.js";
+import type {
+  AgentTarget,
+  CloudAsrOptions,
+  CopywritingEvent,
+  CopywritingOptions,
+  CopywritingResult,
+  DownloadOptions,
+  TranscriptionMode,
+  UpdateDownloadChannel,
+  UpdateDownloadRequest,
+  UpdatePackageKind
+} from "../shared/types.js";
 import { clearCloudApiKey, hasSavedCloudApiKey, loadCloudApiKey, saveCloudApiKey } from "./secure-settings.js";
 import { getWeixinAuthStatus, YUANBAO_AUTH_PARTITION, YUANBAO_LOGIN_URL } from "./weixin-sph.js";
 import { AgentBridgeServer } from "./agent-bridge.js";
@@ -342,14 +353,27 @@ function registerIpc(): void {
     startupNotice: appUpdater?.consumeStartupNotice()
   }));
 
+  ipcMain.handle("update:getChannel", async () => {
+    assertUpdaterReady();
+    return appUpdater!.getDownloadChannel();
+  });
+
+  ipcMain.handle("update:setChannel", async (_event, channel: UpdateDownloadChannel) => {
+    assertUpdaterReady();
+    if (channel !== "mirror" && channel !== "github") {
+      throw new Error("不支持的下载通道类型");
+    }
+    return appUpdater!.setDownloadChannel(channel);
+  });
+
   ipcMain.handle("update:check", async () => {
     assertUpdaterReady();
     return appUpdater!.checkForUpdates();
   });
 
-  ipcMain.handle("update:download", async (_event, downloadUrl: string, suggestedFileName?: string) => {
+  ipcMain.handle("update:download", async (_event, request: UpdateDownloadRequest) => {
     assertUpdaterReady();
-    return appUpdater!.downloadUpdate(downloadUrl, suggestedFileName);
+    return appUpdater!.downloadUpdate(request);
   });
 
   ipcMain.handle("update:cancelDownload", async () => {
@@ -358,9 +382,15 @@ function registerIpc(): void {
 
   ipcMain.handle(
     "update:openInstaller",
-    async (_event, filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) => {
+    async (
+      _event,
+      filePath: string,
+      targetVersion?: string,
+      autoDeleteAfterInstall?: boolean,
+      packageKind?: UpdatePackageKind
+    ) => {
       assertUpdaterReady();
-      await appUpdater!.openDownloadedInstaller(filePath, targetVersion, autoDeleteAfterInstall !== false);
+      await appUpdater!.openDownloadedInstaller(filePath, targetVersion, autoDeleteAfterInstall !== false, packageKind);
     }
   );
 

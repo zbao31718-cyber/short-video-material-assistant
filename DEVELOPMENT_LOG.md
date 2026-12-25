@@ -2,16 +2,16 @@
 
 > 本文件是对当前源码和发布产物的事实整理，不是 Git 提交日志。  
 > 项目当前没有可用 Git 历史，日期无法精确追溯的改动按功能阶段记录。  
-> 最后核对：2026-12-24
+> 最后核对：2026-12-25
 
 ## 1. 当前进度
 
-- 当前版本：`1.3.0`
+- 当前版本：`1.4.0`
 - 当前产品名：短视频采集助手
 - 主平台：Windows 10/11 x64
-- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.3.0` 免安装版，内置绿色图标、自定义素材库位置、四分页统一设置中心、MCP 一键接入与检查更新）
-- 当前安装包：`release/短视频采集助手-1.3.0-Setup.exe`（2026-12-25 已干净打包并删除旧版 `1.2.0` 安装包）
-- 类型检查与打包：2026-12-25 执行 `npm.cmd run lint` 与 `npm.cmd run dist:win` 均已通过；9 项自定义素材库核心单元测试与 1280×914 全页面/设置四分页离屏截图验收通过
+- 当前可用交付：`release/win-unpacked/短视频采集助手.exe`（`1.4.0` 免安装版）
+- 当前安装包与增量包：`release/短视频采集助手-1.4.0-Setup.exe` 与 `release/ShortVideoAssistant-1.4.0-Patch.zip`（2026-12-25 已干净构建并清理旧版 `1.3.0` 安装包）
+- 类型检查与测试：2026-12-25 执行 `npm.cmd run lint`、7 项更新引擎本地模拟测试（4 线程分片、2ms 秒级取消、SHA-256 篡改拦截与镜像回退、增量包构建与原子回滚）、1280×914 截图验收与 `npm.cmd run dist:win` 均已通过
 - 人工验证：2026-12-14 用户已实测微信视频号下载功能可用；其余平台回归与安装包安装/卸载验证按 `TODO.md` 清单跟进
 
 ## 2. 已完成开发内容
@@ -255,4 +255,23 @@
 - **验证结果**：
   - `npm.cmd run lint` 与 `npm.cmd run build` 通过；9 项自定义素材库单元测试（默认路径、自定义写入、动态切换、`DownloadManager` 实时生效、各类非法路径拦截、磁盘断开自动回退、重置保留旧文件、损坏配置降级）全部通过。
   - `npm.cmd run dir:win` 与 `npm.cmd run dist:win` 成功构建 `release/win-unpacked/短视频采集助手.exe` 及 `release/短视频采集助手-1.3.0-Setup.exe`（文件版本 `1.3.0`，内嵌绿色图标与 `resources/mcp/server.cjs` `1.3.0` 已核验，旧版 `1.2.0` 安装包已清理）。
+
+## 12. 2026-12-25 改动记录（v1.4.0 极速增量更新、4 线程分片加速、实时网速与修复取消卡死）
+
+- 版本号升级：`package.json`、`package-lock.json` 与 `mcp/server.cjs` 升级至 `1.4.0`。
+- **修复「取消下载」卡死 Bug**（`src/main/app-updater.ts`）：
+  - 根因：Electron `net.request` 开始响应后 `abort()` 触发 `aborted/close` 而非 `error`，且原代码在写入流未关闭时同步 `fs.rmSync` 触发 Windows `EBUSY`。
+  - 修复：引入统一 `AbortController`、监听 `aborted`/`close` 与 `signal` 即时终止、按序关闭文件句柄后再清理临时文件，取消响应降至毫秒级（实测 ~2ms）且彻底解锁界面。
+- **多线程分片下载 + 可选国内 GitHub 加速通道 + 官方 SHA-256 强制校验**：
+  - `src/main/app-settings.ts`：持久化 `updateDownloadChannel`（`"mirror" | "github"`，默认 `"mirror"`）。
+  - `src/main/app-updater.ts`：
+    - 探测 `HTTP 206` Range 支持后自动启用 4 线程分片并发下载（单分片失败最多自动重试 2 次；不支持 Range 时自动降级单线程）。
+    - 国内加速通道自动使用独立直连会话（绕开低速海外系统代理），优先走 `gh-proxy.com` → 备用 `ghproxy.net` → 自动回退 GitHub 官方直连；仅当官方 GitHub API 返回 `sha256` `digest` 时才启用第三方镜像，下载完毕强制比对本地 SHA-256，校验失败立即删除文件并切换备用通道。
+    - 新增滑动窗口 `SpeedTracker`，实时推送平滑下载速率（`speedBytesPerSec`）与预计剩余时间（`etaSeconds`）。
+- **超轻量增量更新包（`ShortVideoAssistant-<ver>-Patch.zip`）**：
+  - `package.json`：在 `build.files` 中排除仅前端编译期使用的 `lucide-react` / `react` / `react-dom` 等依赖，将 `app.asar` 从 ~31.5 MB 瘦身至 ~6 MB（压缩后增量包约 1.5～2 MB，相比 274 MB 完整包缩小 99%）。
+  - 新增 `build/make-patch.cjs` 并接入 `dir:win` / `dist:win` / `patch:win`：零外部依赖生成标准 Deflate-9 ZIP 增量包（含 `patch-manifest.json`、Electron 版本锁与逐文件 SHA-256）。
+  - `src/main/app-updater.ts`：内置零依赖 PKZIP 解压与防路径穿越校验，核对 `electronVersion` 与逐文件 SHA-256 后，通过 UTF-8 BOM PowerShell 更新脚本等待主进程退出、自动备份旧文件、原子替换（支持 `C:\Program Files` UAC 提权，失败自动回滚恢复原版本）、自动重启新版并按开关清理更新包。
+- **界面与文档更新**：更新 `src/shared/types.ts`、`src/preload/preload.ts`、`src/main/main.ts`、`src/renderer/App.tsx`、`UI_DESIGN.md`、`README.md`、`PROJECT_CONTEXT.md`、`ARCHITECTURE.md`、`TODO.md` 及 `docs/screenshots/workbench.png`、`docs/screenshots/update-modal.png`。
+- **验证结果**：`npm.cmd run lint`、7 项更新引擎模拟测试、1280×914 截图验收与 `npm.cmd run dist:win`（完整安装包 + 增量包）全部通过。
   - 1280×914 离屏截图验收通过（主工作台与设置 4 分页均无横向/纵向溢出）。

@@ -19,7 +19,10 @@ import type {
   TranscriptionMode,
   TranscriptionResult,
   UpdateCheckResult,
+  UpdateDownloadChannel,
   UpdateDownloadEvent,
+  UpdateDownloadRequest,
+  UpdatePackageKind,
   WeixinAuthStatus
 } from "../shared/types.js";
 
@@ -59,12 +62,19 @@ const api: AppApi = {
   applyAgentIntegration: (target: AgentTarget, customConfigPath?: string, installSkill?: boolean) =>
     ipcRenderer.invoke("agent:applyIntegration", target, customConfigPath, installSkill) as Promise<AgentIntegrationApplyResult>,
   getAppInfo: () => ipcRenderer.invoke("app:getInfo") as Promise<AppMetaInfo>,
+  getUpdateDownloadChannel: () => ipcRenderer.invoke("update:getChannel") as Promise<UpdateDownloadChannel>,
+  setUpdateDownloadChannel: (channel: UpdateDownloadChannel) =>
+    ipcRenderer.invoke("update:setChannel", channel) as Promise<UpdateDownloadChannel>,
   checkForUpdates: () => ipcRenderer.invoke("update:check") as Promise<UpdateCheckResult>,
-  downloadUpdate: (downloadUrl: string, suggestedFileName?: string) =>
-    ipcRenderer.invoke("update:download", downloadUrl, suggestedFileName) as Promise<string>,
+  downloadUpdate: (request: UpdateDownloadRequest) =>
+    ipcRenderer.invoke("update:download", request) as Promise<string>,
   cancelUpdateDownload: () => ipcRenderer.invoke("update:cancelDownload"),
-  openDownloadedUpdate: (filePath: string, targetVersion?: string, autoDeleteAfterInstall?: boolean) =>
-    ipcRenderer.invoke("update:openInstaller", filePath, targetVersion, autoDeleteAfterInstall),
+  openDownloadedUpdate: (
+    filePath: string,
+    targetVersion?: string,
+    autoDeleteAfterInstall?: boolean,
+    packageKind?: UpdatePackageKind
+  ) => ipcRenderer.invoke("update:openInstaller", filePath, targetVersion, autoDeleteAfterInstall, packageKind),
   showUpdateInFolder: (filePath: string) => ipcRenderer.invoke("update:showInFolder", filePath),
   openUpdateReleasePage: (releaseUrl?: string) => ipcRenderer.invoke("update:openReleasePage", releaseUrl),
   onDownloadEvent: (callback: (event: DownloadEvent) => void) => {

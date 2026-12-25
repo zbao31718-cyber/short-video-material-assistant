@@ -1,6 +1,6 @@
 # 系统架构
 
-> 适用版本：`1.3.0`  
+> 适用版本：`1.4.0`  
 > 本文描述当前源码真实调用关系，不包含已经从源码移除的历史记录功能。
 
 ## 1. 架构概览
@@ -105,7 +105,7 @@ Renderer 不直接调用主进程函数，所有功能经以下 IPC 频道完成
 | `auth:openDouyin` | Renderer -> Main | 打开抖音授权窗口。 |
 | `auth:openWeixin` / `auth:getWeixinStatus` | Renderer -> Main | 打开视频号（腾讯元宝）独立分区授权窗口 / 查询授权状态。 |
 | `agent:getIntegrationInfo` / `agent:pickConfigPath` / `agent:applyIntegration` | Renderer -> Main | 探测本机与智能体配置路径、手动选择路径、无损写入 Codex / Antigravity MCP 与 Skill。 |
-| `app:getInfo` / `update:*` / `update:downloadEvent` | Renderer <-> Main | 查询应用版本与启动清理提示、检测 GitHub 最新版本、流式下载新版安装包、运行安装并登记安装后自动清理。 |
+| `app:getInfo` / `update:getChannel` / `update:setChannel` / `update:*` / `update:downloadEvent` | Renderer <-> Main | 查询应用版本与启动清理提示、读写下载通道偏好、检测 GitHub 最新版本与增量/完整包元数据、4 线程分片带网速下载与秒级取消、官方 SHA-256 校验、启动增量热更新或完整安装并登记安装后自动清理。 |
 | `library:open` | Renderer -> Main | 用系统资源管理器打开当前生效素材库。 |
 | `library:getSettings` / `library:chooseRoot` / `library:resetRoot` | Renderer -> Main | 读取当前素材库路径与回退状态、选择并校验自定义素材库文件夹、恢复系统默认素材库位置。 |
 | `file:openText` | Renderer -> Main | 只允许打开绝对路径的 `.txt` 文件。 |

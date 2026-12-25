@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
+import type { UpdateDownloadChannel } from "../shared/types.js";
 
 const APP_SETTINGS_FILE = "app-settings.json";
 
 export interface AppSettings {
   libraryRoot?: string;
+  updateDownloadChannel?: UpdateDownloadChannel;
 }
 
 export function getAppSettingsPath(userDataDir?: string): string {
@@ -25,8 +27,16 @@ export function loadAppSettings(userDataDir?: string): AppSettings {
       return {};
     }
     const record = parsed as Record<string, unknown>;
+    const result: AppSettings = {};
     const libraryRoot = normalizeOptionalAbsolutePath(record.libraryRoot);
-    return libraryRoot ? { libraryRoot } : {};
+    if (libraryRoot) {
+      result.libraryRoot = libraryRoot;
+    }
+    const updateDownloadChannel = normalizeUpdateDownloadChannel(record.updateDownloadChannel);
+    if (updateDownloadChannel) {
+      result.updateDownloadChannel = updateDownloadChannel;
+    }
+    return result;
   } catch {
     return {};
   }
@@ -45,6 +55,15 @@ export function saveAppSettings(patch: Partial<AppSettings>, userDataDir?: strin
     }
   }
 
+  if ("updateDownloadChannel" in patch) {
+    const normalized = normalizeUpdateDownloadChannel(patch.updateDownloadChannel);
+    if (normalized) {
+      next.updateDownloadChannel = normalized;
+    } else {
+      delete next.updateDownloadChannel;
+    }
+  }
+
   const filePath = getAppSettingsPath(userDataDir);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
@@ -59,6 +78,16 @@ export function setConfiguredLibraryRoot(dirPath: string | undefined, userDataDi
   return saveAppSettings({ libraryRoot: dirPath }, userDataDir);
 }
 
+export function getUpdateDownloadChannel(userDataDir?: string): UpdateDownloadChannel {
+  return loadAppSettings(userDataDir).updateDownloadChannel ?? "mirror";
+}
+
+export function setUpdateDownloadChannel(channel: UpdateDownloadChannel, userDataDir?: string): UpdateDownloadChannel {
+  const normalized = normalizeUpdateDownloadChannel(channel) ?? "mirror";
+  saveAppSettings({ updateDownloadChannel: normalized }, userDataDir);
+  return normalized;
+}
+
 function normalizeOptionalAbsolutePath(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
@@ -68,4 +97,11 @@ function normalizeOptionalAbsolutePath(value: unknown): string | undefined {
     return undefined;
   }
   return path.resolve(trimmed);
+}
+
+function normalizeUpdateDownloadChannel(value: unknown): UpdateDownloadChannel | undefined {
+  if (value === "mirror" || value === "github") {
+    return value;
+  }
+  return undefined;
 }

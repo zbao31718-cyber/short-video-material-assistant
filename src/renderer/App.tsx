@@ -38,7 +38,9 @@ import type {
   TranscriptionMode,
   TranscriptionResult,
   UpdateCheckResult,
-  UpdateDownloadEvent
+  UpdateDownloadChannel,
+  UpdateDownloadEvent,
+  UpdatePackageKind
 } from "../shared/types";
 
 const sampleText = "粘贴短视频平台分享文案或链接（可一次粘贴多条，每行一个），例如：https://v.douyin.com/xxxx/";
@@ -127,6 +129,7 @@ export default function App() {
     message: ""
   });
   const [appVersion, setAppVersion] = useState("");
+  const [updateChannel, setUpdateChannel] = useState<UpdateDownloadChannel>("mirror");
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResult | undefined>();
   const [updateCheckError, setUpdateCheckError] = useState("");
@@ -139,6 +142,7 @@ export default function App() {
     totalBytes: 0,
     message: ""
   });
+  const isUpdateActive = updateDownload.phase === "downloading" || updateDownload.phase === "verifying";
 
   const allTasks = Object.values(tasks);
   const batchTasks = batchTaskIds.map((id) => tasks[id]).filter(Boolean);
@@ -216,8 +220,9 @@ export default function App() {
     let cancelled = false;
     void Promise.all([
       window.shortVideoAssistant.getAppInfo().catch(() => undefined),
-      window.shortVideoAssistant.getLibrarySettings().catch(() => undefined)
-    ]).then(([info, library]) => {
+      window.shortVideoAssistant.getLibrarySettings().catch(() => undefined),
+      window.shortVideoAssistant.getUpdateDownloadChannel().catch(() => undefined)
+    ]).then(([info, library, channel]) => {
       if (cancelled) {
         return;
       }
@@ -226,6 +231,9 @@ export default function App() {
       }
       if (library) {
         setLibrarySettings(library);
+      }
+      if (channel) {
+        setUpdateChannel(channel);
       }
       if (info?.startupNotice) {
         setNotice(info.startupNotice);
@@ -252,7 +260,7 @@ export default function App() {
         return;
       }
       if (settingsOpen) {
-        if (updateDownload.phase !== "downloading" && !agentApplying && !libraryBusy) {
+        if (!isUpdateActive && !agentApplying && !libraryBusy) {
           setSettingsOpen(false);
         }
       } else if (cloudSettingsOpen) {
@@ -645,7 +653,7 @@ export default function App() {
   }
 
   async function handleOpenSettings(initialTab?: SettingsTab) {
-    const targetTab: SettingsTab = initialTab ?? (updateDownload.phase === "downloading" ? "about" : "library");
+    const targetTab: SettingsTab = initialTab ?? (isUpdateActive ? "about" : "library");
     setSettingsTab(targetTab);
     setSettingsOpen(true);
     setLibraryFeedback({ tone: "idle", message: "" });
@@ -654,7 +662,7 @@ export default function App() {
       await refreshLibrarySettings();
     } else if (targetTab === "agent") {
       await refreshAgentIntegration(agentCustomPaths);
-    } else if (targetTab === "about" && !updateCheckResult && !updateChecking && updateDownload.phase !== "downloading") {
+    } else if (targetTab === "about" && !updateCheckResult && !updateChecking && !isUpdateActive) {
       await runUpdateCheck();
     }
   }
@@ -668,7 +676,7 @@ export default function App() {
       setAgentFeedback({ tone: "idle", message: "" });
       await refreshAgentIntegration(agentCustomPaths);
     } else if (tab === "about") {
-      if (!updateCheckResult && !updateChecking && updateDownload.phase !== "downloading") {
+      if (!updateCheckResult && !updateChecking && !isUpdateActive) {
         await runUpdateCheck();
       }
     }
@@ -733,6 +741,9 @@ export default function App() {
       if (result.currentVersion) {
         setAppVersion(result.currentVersion);
       }
+      if (result.downloadChannel) {
+        setUpdateChannel(result.downloadChannel);
+      }
     } catch (error) {
       setUpdateCheckError(error instanceof Error ? error.message : "检查更新失败，请检查网络后重试");
     } finally {
@@ -740,24 +751,56 @@ export default function App() {
     }
   }
 
-  async function handleDownloadUpdate() {
-    if (!updateCheckResult?.downloadUrl) {
+  async function handleChangeUpdateChannel(channel: UpdateDownloadChannel) {
+    if (isUpdateActive || updateInstalling || channel === updateChannel) {
       return;
     }
+    setUpdateChannel(channel);
+    try {
+      const saved = await window.shortVideoAssistant.setUpdateDownloadChannel(channel);
+      setUpdateChannel(saved);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "保存下载通道设置失败");
+    }
+  }
+
+  async function handleDownloadUpdate(kind?: UpdatePackageKind) {
+    if (!updateCheckResult) {
+      return;
+    }
+    const targetKind: UpdatePackageKind =
+      kind ?? (updateCheckResult.recommendedKind === "patch" && updateCheckResult.patchDownloadUrl ? "patch" : "full");
+    const downloadUrl =
+      targetKind === "patch" ? updateCheckResult.patchDownloadUrl : updateCheckResult.downloadUrl;
+    const suggestedFileName =
+      targetKind === "patch" ? updateCheckResult.patchAssetName : updateCheckResult.assetName;
+    const expectedSha256 =
+      targetKind === "patch" ? updateCheckResult.patchSha256 : updateCheckResult.assetSha256;
+    const totalBytes =
+      (targetKind === "patch" ? updateCheckResult.patchAssetSize : updateCheckResult.assetSize) || 0;
+
+    if (!downloadUrl) {
+      return;
+    }
+
     setUpdateCheckError("");
     setUpdateDownload({
       phase: "downloading",
       progress: 0,
       downloadedBytes: 0,
-      totalBytes: updateCheckResult.assetSize || 0,
-      message: "正在连接 GitHub 下载更新包..."
+      totalBytes,
+      packageKind: targetKind,
+      message: `正在准备下载${targetKind === "patch" ? "增量更新包" : "完整安装包"}...`
     });
     try {
-      const filePath = await window.shortVideoAssistant.downloadUpdate(
-        updateCheckResult.downloadUrl,
-        updateCheckResult.assetName
-      );
-      setNotice(`新版安装包已下载完成：${filePath}`);
+      const filePath = await window.shortVideoAssistant.downloadUpdate({
+        downloadUrl,
+        suggestedFileName,
+        expectedSha256,
+        channel: updateChannel,
+        packageKind: targetKind
+      });
+      setNotice(`${targetKind === "patch" ? "增量更新包" : "新版安装包"}已下载并校验完成：${filePath}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "下载更新包失败";
       if (!message.includes("已取消")) {
@@ -767,7 +810,18 @@ export default function App() {
   }
 
   async function handleCancelUpdateDownload() {
-    await window.shortVideoAssistant.cancelUpdateDownload();
+    try {
+      await window.shortVideoAssistant.cancelUpdateDownload();
+    } catch {
+      // Cancel always unlocks local UI cleanly even if IPC fails.
+      setUpdateDownload({
+        phase: "cancelled",
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        message: "已取消下载更新包"
+      });
+    }
   }
 
   async function handleInstallDownloadedUpdate() {
@@ -775,15 +829,21 @@ export default function App() {
       return;
     }
     setUpdateInstalling(true);
+    setUpdateCheckError("");
     try {
       await window.shortVideoAssistant.openDownloadedUpdate(
         updateDownload.filePath,
         updateCheckResult?.latestVersion,
-        updateAutoDeleteInstaller
+        updateAutoDeleteInstaller,
+        updateDownload.packageKind
       );
-      setNotice("正在启动新版安装程序，当前软件即将退出以便完成覆盖安装");
+      setNotice(
+        updateDownload.packageKind === "patch"
+          ? "正在应用增量更新，软件将自动重启进入新版本"
+          : "正在启动新版安装程序，当前软件即将退出以便完成覆盖安装"
+      );
     } catch (error) {
-      setUpdateCheckError(error instanceof Error ? error.message : "启动安装包失败");
+      setUpdateCheckError(error instanceof Error ? error.message : "启动更新失败");
       setUpdateInstalling(false);
     }
   }
@@ -1165,7 +1225,7 @@ export default function App() {
               title="素材库位置、平台授权、智能体接入与版本更新"
               onClick={() => void handleOpenSettings()}
             >
-              {updateChecking || updateDownload.phase === "downloading" ? (
+              {updateChecking || isUpdateActive ? (
                 <RefreshCw className="animate-spin" size={16} />
               ) : (
                 <Settings2 size={16} />
@@ -1612,7 +1672,7 @@ export default function App() {
       )}
       {settingsOpen && (() => {
         const activeTargetInfo = agentInfo?.targets[agentTarget];
-        const canCloseSettings = updateDownload.phase !== "downloading" && !agentApplying && !libraryBusy;
+        const canCloseSettings = !isUpdateActive && !agentApplying && !libraryBusy;
         const canResetLibrary = Boolean(librarySettings?.isCustom || librarySettings?.customRoot);
         const navItems: Array<{
           id: SettingsTab;
@@ -2052,6 +2112,39 @@ export default function App() {
                         </button>
                       </div>
 
+                      <div className="rounded-md border border-black/10 bg-slate-50 p-3">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-slate-700">更新下载通道</span>
+                          <span className="text-[11px] text-slate-400">支持 4 线程分片加速与官方 SHA-256 校验</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-200/70 p-1 text-xs">
+                          <button
+                            type="button"
+                            disabled={isUpdateActive || updateInstalling}
+                            className={`rounded px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                              updateChannel === "mirror"
+                                ? "bg-white text-wechat-700 shadow-sm"
+                                : "text-slate-600 hover:text-slate-900"
+                            }`}
+                            onClick={() => void handleChangeUpdateChannel("mirror")}
+                          >
+                            国内加速通道（推荐）
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isUpdateActive || updateInstalling}
+                            className={`rounded px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                              updateChannel === "github"
+                                ? "bg-white text-wechat-700 shadow-sm"
+                                : "text-slate-600 hover:text-slate-900"
+                            }`}
+                            onClick={() => void handleChangeUpdateChannel("github")}
+                          >
+                            GitHub 官方直连
+                          </button>
+                        </div>
+                      </div>
+
                       {updateChecking && (
                         <div className="flex items-center gap-3 rounded-md border border-black/10 bg-slate-50 px-4 py-4 text-sm text-slate-600">
                           <RefreshCw className="shrink-0 animate-spin text-wechat-600" size={18} />
@@ -2083,7 +2176,14 @@ export default function App() {
                             <span className="font-semibold text-wechat-800">
                               发现新版本：v{updateCheckResult.currentVersion} → v{updateCheckResult.latestVersion}
                             </span>
-                            {updateCheckResult.assetSize ? (
+                            {updateCheckResult.recommendedKind === "patch" && updateCheckResult.patchAssetSize ? (
+                              <span className="text-xs font-medium text-wechat-700">
+                                增量包约 {(updateCheckResult.patchAssetSize / (1024 * 1024)).toFixed(1)} MB
+                                {updateCheckResult.assetSize
+                                  ? `（完整包 ${(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} MB）`
+                                  : ""}
+                              </span>
+                            ) : updateCheckResult.assetSize ? (
                               <span className="text-xs text-wechat-700">
                                 安装包约 {(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} MB
                               </span>
@@ -2093,7 +2193,7 @@ export default function App() {
                           {updateCheckResult.releaseNotes && (
                             <div>
                               <div className="mb-1 text-xs font-medium text-slate-600">更新说明</div>
-                              <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-black/10 bg-[#fafafa] p-3 text-xs leading-5 text-slate-700">
+                              <div className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-black/10 bg-[#fafafa] p-3 text-xs leading-5 text-slate-700">
                                 {updateCheckResult.releaseNotes}
                               </div>
                             </div>
@@ -2108,28 +2208,48 @@ export default function App() {
                               onChange={(event) => setUpdateAutoDeleteInstaller(event.target.checked)}
                             />
                             <span className="min-w-0 leading-5">
-                              <span className="font-medium text-slate-700">安装完成后自动删除安装包</span>
+                              <span className="font-medium text-slate-700">安装完成后自动删除更新包</span>
                               <span className="mt-0.5 block text-slate-500">
-                                新版安装完成并启动后自动清理下载的安装包文件；若中途取消安装则保留安装包。
+                                新版启动确认升级成功后自动清理本地更新包文件；中途取消则保留。
                               </span>
                             </span>
                           </label>
 
-                          {(updateDownload.phase === "downloading" ||
-                            updateDownload.phase === "done" ||
-                            updateDownload.phase === "failed") && (
+                          {updateDownload.phase !== "idle" && (
                             <div className="rounded-md border border-black/10 bg-slate-50 p-3">
-                              <ProgressBar
-                                progress={updateDownload.progress}
-                                tone={updateDownload.phase === "failed" ? "error" : "normal"}
-                              />
-                              <p
-                                className={`mt-2 break-words text-xs leading-5 ${
-                                  updateDownload.phase === "failed" ? "text-red-600" : "text-slate-600"
-                                }`}
-                              >
-                                {updateDownload.message}
-                              </p>
+                              {updateDownload.phase !== "cancelled" && (
+                                <ProgressBar
+                                  progress={updateDownload.progress}
+                                  tone={updateDownload.phase === "failed" ? "error" : "normal"}
+                                />
+                              )}
+                              <div className={`${updateDownload.phase !== "cancelled" ? "mt-2" : ""} flex flex-wrap items-center justify-between gap-2 text-xs leading-5`}>
+                                <span
+                                  className={`min-w-0 break-words ${
+                                    updateDownload.phase === "failed"
+                                      ? "text-red-600"
+                                      : updateDownload.phase === "done"
+                                        ? "font-medium text-wechat-700"
+                                        : "text-slate-600"
+                                  }`}
+                                >
+                                  {updateDownload.message}
+                                </span>
+                                {updateDownload.phase === "downloading" &&
+                                  typeof updateDownload.speedBytesPerSec === "number" &&
+                                  updateDownload.speedBytesPerSec > 0 && (
+                                    <span className="shrink-0 font-mono font-medium text-wechat-700">
+                                      {formatSpeed(updateDownload.speedBytesPerSec)}
+                                      {updateDownload.etaSeconds ? ` · ${formatEta(updateDownload.etaSeconds)}` : ""}
+                                    </span>
+                                  )}
+                              </div>
+                              {(updateDownload.phase === "downloading" || updateDownload.phase === "verifying") &&
+                                updateDownload.channelLabel && (
+                                  <p className="mt-1 text-[11px] text-slate-400">
+                                    当前通道：{updateDownload.channelLabel}
+                                  </p>
+                                )}
                               {updateDownload.phase === "done" && updateDownload.filePath && (
                                 <p className="mt-1 break-all font-mono text-xs leading-5 text-slate-500">
                                   {updateDownload.filePath}
@@ -2148,7 +2268,7 @@ export default function App() {
                           </button>
                         )}
 
-                        {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase !== "downloading" && (
+                        {!updateChecking && updateCheckResult?.hasUpdate && !isUpdateActive && (
                           <button
                             type="button"
                             className="btn-secondary"
@@ -2167,15 +2287,51 @@ export default function App() {
                           </button>
                         )}
 
+                        {!updateChecking && updateCheckResult?.hasUpdate && updateDownload.phase === "verifying" && (
+                          <button type="button" className="btn-secondary" disabled>
+                            <RefreshCw className="animate-spin" size={15} />
+                            正在校验完整性...
+                          </button>
+                        )}
+
                         {!updateChecking &&
                           updateCheckResult?.hasUpdate &&
-                          updateDownload.phase !== "downloading" &&
-                          updateDownload.phase !== "done" &&
-                          updateCheckResult.downloadUrl && (
-                            <button type="button" className="btn-primary" onClick={handleDownloadUpdate}>
-                              <Download size={15} />
-                              下载新版安装包
-                            </button>
+                          !isUpdateActive &&
+                          updateDownload.phase !== "done" && (
+                            <>
+                              {updateCheckResult.patchDownloadUrl && updateCheckResult.downloadUrl && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => void handleDownloadUpdate("full")}
+                                >
+                                  <Download size={15} />
+                                  下载完整包
+                                </button>
+                              )}
+                              {updateCheckResult.patchDownloadUrl ? (
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  onClick={() => void handleDownloadUpdate("patch")}
+                                >
+                                  <Download size={15} />
+                                  极速增量更新
+                                  {updateCheckResult.patchAssetSize
+                                    ? `（${(updateCheckResult.patchAssetSize / (1024 * 1024)).toFixed(1)} MB）`
+                                    : ""}
+                                </button>
+                              ) : updateCheckResult.downloadUrl ? (
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  onClick={() => void handleDownloadUpdate("full")}
+                                >
+                                  <Download size={15} />
+                                  下载新版安装包
+                                </button>
+                              ) : null}
+                            </>
                           )}
 
                         {!updateChecking && updateDownload.phase === "done" && updateDownload.filePath && (
@@ -2200,7 +2356,7 @@ export default function App() {
                               ) : (
                                 <ArrowUpCircle size={15} />
                               )}
-                              立即运行安装
+                              {updateDownload.packageKind === "patch" ? "立即应用更新并重启" : "立即运行安装"}
                             </button>
                           </>
                         )}
@@ -2361,4 +2517,25 @@ function calculateTaskProgress(tasks: DownloadTask[]): number {
     return total;
   }, 0);
   return Math.round((progress / tasks.length) * 100);
+}
+
+function formatSpeed(bytesPerSec: number): string {
+  if (bytesPerSec >= 1024 * 1024) {
+    return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+  }
+  return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
+}
+
+function formatEta(seconds: number): string {
+  if (seconds < 60) {
+    return `剩余约 ${seconds} 秒`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remain = seconds % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remMin = minutes % 60;
+    return `剩余约 ${hours} 小时 ${remMin} 分`;
+  }
+  return remain > 0 ? `剩余约 ${minutes} 分 ${remain} 秒` : `剩余约 ${minutes} 分钟`;
 }
